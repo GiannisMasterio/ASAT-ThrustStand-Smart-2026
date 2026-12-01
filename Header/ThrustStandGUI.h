@@ -69,7 +69,7 @@ private slots:
     void chooseSettings();
     void saveSettings();
 
-    void serial_control();
+    void serial_control_window();
     void onExperimentFinished();
 
 private:
@@ -153,8 +153,9 @@ private:
     double getThrottlePercentage(int value);
 
     void calibrate_parameters_window();
-    void inspect_propeller_logs();
+    void inspect_propeller_logs_window();
     void tune_controller_window();
+
     void stopMotor();
     void updateControllers();
 

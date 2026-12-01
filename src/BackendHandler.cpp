@@ -2,9 +2,6 @@
 #include "Mqttclient.h"
 #include <QFileDialog>
 #include <QMessageBox>
-#include <QSlider>
-#include <QLineEdit>
-#include <QDoubleValidator>
 #include <QDesktopServices>
 #include <QCoreApplication>
 #include <algorithm>
@@ -130,13 +127,18 @@ void BackendHandler::receiveTelemetry(const QString& data, QString source) {
 
 void BackendHandler::updateTelemetry(QMap<QString, double> value_keeper) {
 
-    tel.thrust = calibrate_thrust(value_keeper.value("Thrust", tel.thrust)) + cal.thrust_offset;
+    tel.thrust = calibrate_thrust(value_keeper.value("Thrust", cal.last_raw_thrust)) + cal.thrust_offset;
     tel.rpm = value_keeper.value("RPM", tel.rpm);
     tel.current = calibrate_current(value_keeper.value("Current", tel.current)) + cal.current_offset;
     tel.voltage = value_keeper.value("Voltage", tel.voltage);
     tel.throttle = value_keeper.value("Throttle", tel.throttle);
-    tel.torque = calibrate_torque(value_keeper.value("Torque", tel.torque)) + cal.torque_offset ;
     tel.power = tel.voltage * tel.current;
+
+    tel.torque_raw1 = value_keeper.value("Torque1", tel.torque_raw1);
+    tel.torque_raw2 = value_keeper.value("Torque2", tel.torque_raw2);
+
+    tel.torque = calibrate_torque(tel.torque_raw1, tel.torque_raw2) + cal.torque_offset;
+    
 
     if (use_rpm_filter) {
         tel.rpm = RPMFilter(tel.rpm);
@@ -171,6 +173,8 @@ double BackendHandler::calibrate_current(double esp_current) {
 }
 
 double BackendHandler::calibrate_thrust(double raw_thrust) {
+	cal.last_raw_thrust = raw_thrust; // saving last raw value
+
     if (!cal.manual_thrust_calibration || cal.thrust_calibration_factor == 0) {
         return raw_thrust;
     }
@@ -183,16 +187,80 @@ double BackendHandler::calibrate_thrust(double raw_thrust) {
     return newton * cal.direction_sign;
 }
 
-double BackendHandler::calibrate_torque(double raw_torque) {
+double BackendHandler::calibrate_torque(double raw_l1, double raw_l3) {
+    cal.last_raw_l1 = raw_l1; // saving last raw value l1
+    cal.last_raw_l3 = raw_l3; // saving last raw value l3
 
-    if (!cal.manual_torque_calibration || cal.torque_calibration_factor == 0) {
-        return raw_torque;
+    if (!cal.manual_torque_calibration || (cal.mat_B1 == 0.0 && cal.mat_B2 == 0.0)) {
+        return raw_l3;
     }
 
-    double torque_net = raw_torque - cal.tare_torque_offset;
-    double new_torque = torque_net / cal.torque_calibration_factor;
+    double l1 = raw_l1 - cal.tare_l1;
+    double l2 = cal.last_raw_thrust - cal.tare_newton_offset; // Παίρνει το τρέχον raw thrust
+    double l3 = raw_l3 - cal.tare_l3;
 
-    return new_torque;
+    double K = (cal.geom_l_cm - cal.geom_a_cm) / (cal.geom_l_cm + cal.geom_a_cm);
+
+    return cal.mat_B1 * (K * l1 + l3) + cal.mat_B2 * l2; // N·m
+}
+
+void BackendHandler::startSamplingforTorque(
+    const QString& samplingName, std::function<void(std::array<double, 3>)> onComplete,
+    std::function<void(const QString&)> onError, int totalSamples,
+    int intervalMs)
+{
+    if (is_sampling) {
+        if (onError) onError("A sampling operation is already in progress.");
+        return;
+    }
+
+    if (totalSamples <= 0) {
+        if (onError) onError("Invalid sample count.");
+        return;
+    }
+
+    is_sampling = true;
+    QTimer* timer = new QTimer();
+    auto count = std::make_shared<int>(0);
+    auto sum = std::make_shared<std::array<double, 3>>(std::array<double, 3>{0.0, 0.0, 0.0});
+
+    QObject::connect(timer, &QTimer::timeout,
+        [this, timer, count, sum, totalSamples, samplingName, onComplete, onError]() {
+            double v1 = cal.last_raw_l1;
+            double v2 = cal.last_raw_thrust; // L2 (Thrust)
+            double v3 = cal.last_raw_l3;
+
+            if (std::isnan(v1) || std::isnan(v2) || std::isnan(v3) ||
+                std::isinf(v1) || std::isinf(v2) || std::isinf(v3)) {
+                timer->stop();
+                timer->deleteLater();
+                is_sampling = false;
+                if (onError) onError(QString("%1 failed: invalid sensor reading.").arg(samplingName));
+                return;
+            }
+
+            (*sum)[0] += v1;
+            (*sum)[1] += v2;
+            (*sum)[2] += v3;
+            (*count)++;
+
+            if (*count >= totalSamples) {
+                timer->stop();
+                timer->deleteLater();
+                is_sampling = false;
+
+                std::array<double, 3> avg = {
+                    (*sum)[0] / static_cast<double>(totalSamples),
+                    (*sum)[1] / static_cast<double>(totalSamples),
+                    (*sum)[2] / static_cast<double>(totalSamples)
+                };
+                if (onComplete) onComplete(avg);
+            }
+        });
+
+    QTimer::singleShot(150, [timer, intervalMs]() {
+        timer->start(intervalMs);
+        });
 }
 
 // LOGGING FUNCTIONS
@@ -525,156 +593,6 @@ void BackendHandler::handleAutoMode() {
    }
 }
 
-/*
-void BackendHandler::createSliderWindow() {
-    if (slider_window) {
-        slider_window->raise();
-        slider_window->activateWindow();
-        return;
-    }
-
-    slider_window = new QDialog(nullptr, Qt::Window);
-    slider_window->setObjectName("ModernDialog");
-    slider_window->setWindowTitle(mode + " Mode Configuration");
-    slider_window->setFixedSize(620, 400);
-    slider_window->setAttribute(Qt::WA_DeleteOnClose);
-    slider_window->setAttribute(Qt::WA_StyledBackground, true);
-    slider_window->setWindowIcon(QIcon(ICONPATH));
-    slider_window->setStyleSheet(DIALOG_STYLE);
-
-    QVBoxLayout* layout = new QVBoxLayout(slider_window);
-    layout->setContentsMargins(36, 30, 36, 30);
-    layout->setSpacing(14);
-
-    // --- Τίτλος ---
-    const bool isManual = (mode == "MANUAL");
-    QString title_text = isManual ? "SET THROTTLE" : "SET RPM";
-
-    QLabel* title_label = new QLabel(title_text, slider_window);
-    title_label->setObjectName("DialogHeader");
-    QFont hf("Segoe UI", 15, QFont::DemiBold);
-    hf.setLetterSpacing(QFont::AbsoluteSpacing, 3);
-    title_label->setFont(hf);
-    title_label->setAlignment(Qt::AlignCenter);
-    layout->addWidget(title_label);
-
-    // --- Μεγάλη τιμή (ενημερώνεται από την updateSliderValue) ---
-    slider_value_label = new QLabel(slider_window);
-    QFont vf("Segoe UI", 40, QFont::Bold);
-    slider_value_label->setFont(vf);
-    slider_value_label->setAlignment(Qt::AlignCenter);
-    slider_value_label->setStyleSheet(QString("color: %1; background: transparent; border: none;").arg(THEME_COLOR));
-    slider_value_label->setMinimumHeight(70);
-    layout->addWidget(slider_value_label);
-
-    layout->addSpacing(6);
-
-    // --- Slider ---
-    this->slider = new QSlider(Qt::Horizontal, slider_window);
-    slider->setSingleStep(1);
-    slider->setMinimumHeight(36);
-    slider->setCursor(Qt::PointingHandCursor);
-
-    // --- Πεδίο εισαγωγής ---
-    QLineEdit* value_type_input_field = new QLineEdit(slider_window);
-    value_type_input_field->setFixedSize(130, 40);
-    value_type_input_field->setAlignment(Qt::AlignCenter);
-
-    if (isManual) {
-        slider->setRange(cfg.min_throttle, cfg.max_throttle);
-        int initial_val = std::clamp(tel.throttle, cfg.min_throttle, cfg.max_throttle);
-        slider->setValue(initial_val);
-        value_type_input_field->setValidator(new QDoubleValidator((double)cfg.min_throttle, (double)cfg.max_throttle, 1, value_type_input_field));
-    }
-    else {
-        slider->setRange(0, cfg.max_rpm);
-        value_type_input_field->setValidator(new QDoubleValidator(0, cfg.max_rpm, 1, value_type_input_field));
-    }
-
-    layout->addWidget(slider);
-
-    // --- Ελάχιστο / μέγιστο κάτω από το slider ---
-    auto makeEndLabel = [this](const QString& text, Qt::Alignment al) {
-        QLabel* l = new QLabel(text, slider_window);
-        l->setObjectName("SectionLabel");
-        l->setFont(QFont("Segoe UI", 10, QFont::DemiBold));
-        l->setAlignment(al);
-        return l;
-        };
-    const QString unitText = isManual ? "us" : "rpm";
-
-    QHBoxLayout* endsRow = new QHBoxLayout();
-    endsRow->addWidget(makeEndLabel(QString::number(slider->minimum()) + " " + unitText, Qt::AlignLeft | Qt::AlignVCenter));
-    endsRow->addStretch();
-    endsRow->addWidget(makeEndLabel(QString::number(slider->maximum()) + " " + unitText, Qt::AlignRight | Qt::AlignVCenter));
-    layout->addLayout(endsRow);
-
-    layout->addStretch();
-
-    // --- Πεδίο + μονάδα, κεντραρισμένα ---
-    QHBoxLayout* inputRow = new QHBoxLayout();
-    inputRow->setSpacing(10);
-    inputRow->addStretch();
-
-    QLabel* inputCaption = new QLabel("VALUE", slider_window);
-    inputCaption->setObjectName("SectionLabel");
-    QFont cf("Segoe UI", 10, QFont::DemiBold);
-    cf.setLetterSpacing(QFont::AbsoluteSpacing, 2);
-    inputCaption->setFont(cf);
-
-    QLabel* inputUnit = new QLabel(unitText, slider_window);
-    inputUnit->setObjectName("SectionLabel");
-    inputUnit->setFont(QFont("Segoe UI", 11, QFont::DemiBold));
-
-    inputRow->addWidget(inputCaption);
-    inputRow->addWidget(value_type_input_field);
-    inputRow->addWidget(inputUnit);
-    inputRow->addStretch();
-    layout->addLayout(inputRow);
-
-    // --- Συνδέσεις (αμετάβλητες) ---
-    QObject::connect(slider, &QSlider::valueChanged, this, &BackendHandler::updateSliderValue);
-    QObject::connect(slider, &QSlider::valueChanged, value_type_input_field, [value_type_input_field](int val) {
-        value_type_input_field->setText(QString::number(val));
-        });
-
-    QObject::connect(value_type_input_field, &QLineEdit::returnPressed, this, [this, value_type_input_field]() {
-        bool ok;
-        double newValue = value_type_input_field->text().toDouble(&ok);
-
-        if (ok && newValue >= slider->minimum() && newValue <= slider->maximum()) {
-            slider->setValue(qRound(newValue));
-        }
-        else {
-            value_type_input_field->setText(QString::number(slider->value()));
-        }
-        });
-
-    value_type_input_field->setText(QString::number(slider->value()));
-
-    // Ενημερώνουμε ΜΟΝΟ το κείμενο στην οθόνη κατά το άνοιγμα, ΔΕΝ στέλνουμε MQTT εντολή!
-    if (isManual) {
-        double pct = qMax(0.0, getThrottlePercentage(slider->value()));
-        slider_value_label->setText(QString::number(pct, 'f', 2) + " %");
-    }
-    else {
-        slider_value_label->setText(QString::number(target_rpm, 'f', 0) + " rpm");
-    }
-
-    slider_window->exec();
-    slider_window = nullptr;
-}
-
-void BackendHandler::openSliderWindow() {
-    if (!experiment_running) {
-        playAudio(audio_click_sfx_volume, "MainClick");
-        this->createSliderWindow();
-    }
-    else {
-        playAudio(audio_click_sfx_volume, "TurnOffExperimentFirst");
-    }
-}
-*/
 void BackendHandler::applySliderControlValue(int value) {
     qDebug() << "Slider moved! Mode:" << mode << "Value:" << value << "Topic:" << mqttcfg.mqtt_send_topic;
     if (mode == "MANUAL") {

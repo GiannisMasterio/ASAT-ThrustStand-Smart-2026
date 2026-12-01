@@ -40,7 +40,7 @@ class StepController : public Controller {
  QVector<QPair<QString, double>> return_parameter_list() {
      QVector<QPair<QString, double>> parameter_list;
 
-     parameter_list.push_back(qMakePair("Throttle Increase Step", (double)(this->throttle_increase_step)));
+     parameter_list.push_back(qMakePair("Throttle Increase Step", static_cast<double>(this->throttle_increase_step)));
      return parameter_list;
  }
 
@@ -50,7 +50,7 @@ class StepController : public Controller {
  }
 
  void set_new_parameters(const QVector<QPair<QString, double>>& new_params) override {
-     this->throttle_increase_step = (int)new_params[0].second;
+     this->throttle_increase_step = static_cast<int>(new_params[0].second);
  }
 
  private:
@@ -90,7 +90,7 @@ class PidController : public Controller {
 			is_initialized = true;
         }
 
-        double error = (double)setpoint - current_measurement_value;
+        double error = setpoint - current_measurement_value;
         double p_term = error * this->Kp;
         double d_term = this->Kd * (error - prev_error) / dt;
 
@@ -180,7 +180,7 @@ class PidController : public Controller {
             else if (param.first == "Ki Value") this->Ki = param.second;
             else if (param.first == "Kd Value") this->Kd = param.second;
             else if (param.first == "Clamping Authority (For Clamping Anti-Windup)") this->clamping_authority = param.second;
-            else if (param.first == "AntiWindup Technique") this->current_aw_technique = static_cast<AntiWindupTechniques>((int)param.second);
+            else if (param.first == "AntiWindup Technique") this->current_aw_technique = static_cast<AntiWindupTechniques>(static_cast<int>(param.second));
         }
     }
 
@@ -228,7 +228,7 @@ class ADRCController : public Controller {
          if (!is_initialized) {
 
              estimate1 = current_measurement_value; // pairnw atofia th metrhsh arxika
-			 estimate2 = -this->b0 * (double)(this->last_output);// arxikopoiw to estimate2 sto 0
+			 estimate2 = -this->b0 * static_cast<double>(this->last_output);// arxikopoiw to estimate2 sto 0
              is_initialized = true;
          }
 

@@ -63,6 +63,12 @@ public:
     double getTargetRpm() const { return target_rpm; }
     void applySliderControlValue(int value);
 
+    void startSamplingforTorque(const QString& samplingName,
+        std::function<void(std::array<double, 3>)> onComplete,
+        std::function<void(const QString&)> onError,
+        int totalSamples = 15,
+        int intervalMs = 100);
+
     void registerController(const QString& name, Controller* controller);
     void setActiveController(const QString& name);
 
@@ -174,6 +180,7 @@ private:
 
     int max_thrust_samples = 0;
     int max_transition_samples = 0;
+    bool is_sampling = false;
 
     int experiment_stage = IncrementRPMTarget; // το αρχικοποιώ σε αυτήν την κατάσταση
 
@@ -181,7 +188,8 @@ private:
 
     double calibrate_current(double value);
     double calibrate_thrust(double value);
-    double calibrate_torque(double value);
+    double calibrate_torque(double raw_l1, double raw_l3);
+
     double RPMFilter(double new_rpm);
 
     void publishThrottle(int new_throttle);

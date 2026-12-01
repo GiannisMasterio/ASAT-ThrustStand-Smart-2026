@@ -127,13 +127,13 @@ void ThrustStandGUI::createMainScene() {
     instantcurrentGUI = new Containers("Instant Current", TITLE_SIZE, "white", tel.current, true, backend_handler, topSection);
     instanttorqueGUI = new Containers("Instant Torque", TITLE_SIZE, "white", tel.torque, false, backend_handler, topSection);
     instantrpmGUI = new Containers("Instant RPM", TITLE_SIZE, "white", tel.rpm, false, backend_handler, topSection);
-    instantthrottleGUI = new Containers("Instant Throttle", TITLE_SIZE, "white", (double)tel.throttle, false, backend_handler, topSection);
+    instantthrottleGUI = new Containers("Instant Throttle", TITLE_SIZE, "white", static_cast<double>(tel.throttle), false, backend_handler, topSection);
     instantpowerGUI = new Containers("Instant Power", TITLE_SIZE, "white", tel.power, false, backend_handler, topSection);
     batteryWidget = new BatteryWidget("Instant Voltage", true, topSection, tel.voltage);
 
     double minV = bounds_map.value("Voltage").first;
     double maxV = bounds_map.value("Voltage").second;
-    int initial_battery_pct = std::clamp((int)((tel.voltage - minV) / (maxV - minV) * 100), 0, 100);
+    int initial_battery_pct = std::clamp(static_cast<int>((tel.voltage - minV) / (maxV - minV) * 100), 0, 100);
     batteryWidget->setPercentage(initial_battery_pct);
 
     gridLayout->addWidget(instantthrustGUI, 0, 0);
@@ -267,7 +267,7 @@ void ThrustStandGUI::graphicUpdates() {
 
     const auto& tel = backend_handler->tel;
 
-    double currentTime = graphtimeCounter + ((double)GRAPHIC_UPDATES_REFRESH_RATE / 1000.0);
+    double currentTime = graphtimeCounter + (static_cast<double>(GRAPHIC_UPDATES_REFRESH_RATE) / 1000.0);
     graphtimeCounter = currentTime;
 
     auto appendData = [&](QVector<double>& buffer, double value) {
@@ -289,7 +289,7 @@ void ThrustStandGUI::graphicUpdates() {
         instantthrustGUI->updateData(tel.thrust);
         instantcurrentGUI->updateData(tel.current);
         instanttorqueGUI->updateData(tel.torque);
-        instantthrottleGUI->updateData((double)tel.throttle);
+        instantthrottleGUI->updateData(static_cast<double>(tel.throttle));
         instantrpmGUI->updateData(tel.rpm);
         instantpowerGUI->updateData(tel.power);
 
@@ -298,7 +298,7 @@ void ThrustStandGUI::graphicUpdates() {
             double maxV = bounds_map.value("Voltage").second;
 
             int pct = 0;
-            pct = std::clamp((int)((tel.voltage - minV) / (maxV - minV) * 100.0), 0, 100);
+            pct = std::clamp(static_cast<int>((tel.voltage - minV) / (maxV - minV) * 100.0), 0, 100);
             batteryWidget->setPercentage(pct);
             batteryWidget->setVoltage(tel.voltage);
         }
@@ -313,6 +313,208 @@ void ThrustStandGUI::graphicUpdates() {
         throttleGraph->addDataPoint(graphtimeCounter, throttle_percentage);
     }
 }
+
+QFrame* ThrustStandGUI::createBottomToolbar() {
+    QFrame* toolbarFrame = new QFrame();
+    toolbarFrame->setObjectName("BottomToolbar");
+    toolbarFrame->setFixedHeight(100);
+    toolbarFrame->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    toolbarFrame->setStyleSheet(
+        "QFrame#BottomToolbar {"
+        "   background-color: rgba(8, 14, 28, 230);"
+        "   border-top: 1px solid rgba(255, 255, 255, 40);"
+        "   border-bottom: none; border-left: none; border-right: none;"
+        "}"
+    );
+
+    QHBoxLayout* toolbarLayout = new QHBoxLayout(toolbarFrame);
+    toolbarLayout->setContentsMargins(20, 0, 20, 0);
+    toolbarLayout->setSpacing(10);
+
+    auto createIcon = [&](const QString& iconPath, IconType type) {
+        QPushButton* btn = new QPushButton();
+        btn->setFixedSize(90, 90);
+        btn->setIcon(QIcon(iconPath));
+        btn->setIconSize(QSize(70, 70));
+        btn->setCursor(Qt::PointingHandCursor);
+        btn->setStyleSheet(
+            "QPushButton { background: transparent; border: none; border-radius: 18px; }"
+            "QPushButton:hover { background-color: rgba(255, 255, 255, 28); }"
+            "QPushButton:pressed { background-color: rgba(255, 255, 255, 50); }"
+        );
+
+        switch (type) {
+        case Mode:
+            firstIconButton = btn;
+            QObject::connect(btn, &QPushButton::clicked, this, [this]() {
+                backend_handler->playAudio(backend_handler->audio_click_sfx_volume, "MainClick");
+                this->changeFunctionMode();
+                });
+            break;
+        case Scene:
+            secondIconButton = btn;
+            QObject::connect(btn, &QPushButton::clicked, this, [this]() {
+                backend_handler->playAudio(backend_handler->audio_click_sfx_volume, "MainClick");
+                this->changeScene();
+                });
+            break;
+        case EscapeExperiment:
+            thirdIconButton = btn;
+            QObject::connect(btn, &QPushButton::clicked, this, [this]() {
+                backend_handler->playAudio(backend_handler->audio_click_sfx_volume, "MainClick");
+                this->escapeExperiment();
+                });
+            break;
+        case Settings:
+            QObject::connect(btn, &QPushButton::clicked, this, [this]() {
+                backend_handler->playAudio(backend_handler->audio_click_sfx_volume, "MainClick");
+                this->chooseSettings();
+                });
+            break;
+        case Calibration:
+            QObject::connect(btn, &QPushButton::clicked, this, [this]() {
+                backend_handler->playAudio(backend_handler->audio_click_sfx_volume, "MainClick");
+                this->calibrate_parameters_window();
+                });
+            break;
+        case Propeller:
+            QObject::connect(btn, &QPushButton::clicked, this, [this]() {
+                backend_handler->playAudio(backend_handler->audio_click_sfx_volume, "MainClick");
+                this->inspect_propeller_logs_window();
+                });
+            break;
+        case Logging:
+            loggingIconButton = btn;
+            QObject::connect(btn, &QPushButton::clicked, this, [this]() {
+                this->updateBottomToolbar();
+                });
+            break;
+        case Tuning:
+            controllerTuningIconButton = btn;
+            QObject::connect(btn, &QPushButton::clicked, this, [this]() {
+                backend_handler->playAudio(backend_handler->audio_click_sfx_volume, "MainClick");
+                this->tune_controller_window();
+                });
+            break;
+        case StopMotor:
+            stopMotorIconButton = btn;
+            QObject::connect(btn, &QPushButton::clicked, this, [this]() {
+                backend_handler->playAudio(backend_handler->audio_click_sfx_volume, "MainClick");
+                this->stopMotor();
+                });
+            break;
+        case Status:
+            statusIconButton = btn;
+            break;
+        case Save:
+            saveIconButton = btn;
+            QObject::connect(btn, &QPushButton::clicked, this, [this]() {
+                if (backend_handler->unsaved_settings_changes) {
+                    backend_handler->playAudio(backend_handler->audio_click_sfx_volume, "MainClick");
+                    this->saveSettings();
+                }
+                });
+            break;
+        }
+
+        return btn;
+        };
+
+    toolbarLayout->addWidget(createIcon(first_icon_path, Mode));
+    toolbarLayout->addWidget(createIcon(second_icon_path, Scene));
+    toolbarLayout->addWidget(createIcon(third_icon_path, EscapeExperiment));
+    toolbarLayout->addWidget(createIcon(controller_tuning_icon_path, Tuning));
+    toolbarLayout->addWidget(createIcon(CALIBRATIONICONPATH, Calibration));
+    toolbarLayout->addWidget(createIcon(PROPELLERICONPATH, Propeller));
+    toolbarLayout->addWidget(createIcon(stop_motor_icon_path, StopMotor));
+    toolbarLayout->addWidget(createIcon(status_icon_path, Status));
+    toolbarLayout->addWidget(createIcon(logging_icon_path, Logging));
+    controllerIndicator = new QLabel();
+    controllerIndicator->setObjectName("ControllerPill");
+    controllerIndicator->setAlignment(Qt::AlignCenter);
+    controllerIndicator->setFixedHeight(36);
+    controllerIndicator->setMinimumWidth(170);
+    controllerIndicator->setToolTip("Active controller");
+    controllerIndicator->setStyleSheet(
+        "QLabel#ControllerPill {"
+        "  background: rgba(30,144,255,28); color: #7dc3ff;"
+        "  border: 1px solid rgba(30,144,255,120); border-radius: 18px;"
+        "  padding: 0 16px; font-family: 'Segoe UI'; font-size: 14px; font-weight: 700;"
+        "}");
+    toolbarLayout->addSpacing(8);
+    toolbarLayout->addWidget(controllerIndicator);
+    updateControllerIndicator();
+
+    toolbarLayout->addStretch(2);
+
+    auto createBottomButton = [&](const QString& text, std::function<void()> callback) {
+        QPushButton* btn = new QPushButton(text);
+        btn->setFixedHeight(52);
+        btn->setMinimumWidth(150);
+        btn->setMaximumWidth(text == "Choose Log Location" ? 290 : 250);
+        btn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        btn->setCursor(Qt::PointingHandCursor);
+        btn->setStyleSheet(QString(
+            "QPushButton {"
+            "   background-color: rgba(255, 255, 255, 12);"
+            "   color: #e2e8f0;"
+            "   border: 1px solid rgba(255, 255, 255, 70);"
+            "   border-radius: 26px;"
+            "   padding: 0 14px;"
+            "   font-family: 'Segoe UI'; font-size: 18px; font-weight: 600;"
+            "}"
+            "QPushButton:hover { background-color: rgba(30, 144, 255, 60); border-color: %1; color: white; }"
+            "QPushButton:pressed { background-color: rgba(30, 144, 255, 110); }"
+        ).arg(THEME_COLOR));
+        QObject::connect(btn, &QPushButton::clicked, this, [this, callback]() {
+            backend_handler->playAudio(backend_handler->audio_click_sfx_volume, "MainClick");
+            callback();
+            });
+        return btn;
+        };
+
+    toolbarLayout->addWidget(createBottomButton("Open Log File", [this]() { backend_handler->openLogFile(); }));
+    toolbarLayout->addWidget(createBottomButton("Choose Log Location", [this]() { backend_handler->chooseLogLocation(); }));
+    toolbarLayout->addWidget(createBottomButton("Serial Control", [this]() { this->serial_control_window(); }));
+    toolbarLayout->addWidget(createIcon(save_icon_path, Save));
+    toolbarLayout->addWidget(createIcon(SETTINGSICONPATH, Settings));
+
+    return toolbarFrame;
+}
+
+void ThrustStandGUI::updateBottomToolbar() {
+    if (current_scene == "GRAPH") second_icon_path = HOMEICONPATH;
+    else second_icon_path = GRAPHICONPATH;
+
+    if (backend_handler->experiment_running) third_icon_path = EXPERIMENT_RUNNING_ICONPATH;
+    else third_icon_path = EXPERIMENT_NOT_RUNNING_ICONPATH;
+
+    if (backend_handler->is_armed) status_icon_path = ARMED_ICONPATH;
+    else status_icon_path = DISARMED_ICONPATH;
+
+    if (backend_handler->unsaved_settings_changes) save_icon_path = SAVEICONPATH;
+    else save_icon_path = SAVEICON_LOW_OPACITY_PATH;
+
+    if (backend_handler->write_logs) logging_icon_path = LOGGING_ON_ICONPATH;
+    else logging_icon_path = LOGGING_OFF_ICONPATH;
+
+    if (firstIconButton) {
+        first_icon_path = (backend_handler->get_function_mode() == "Basic") ? BASIC_MODE_ICONPATH : EXPERIMENT_MODE_ICONPATH;
+        firstIconButton->setIcon(QIcon(first_icon_path));
+    }
+    if (secondIconButton) secondIconButton->setIcon(QIcon(second_icon_path));
+    if (thirdIconButton) thirdIconButton->setIcon(QIcon(third_icon_path));
+    if (statusIconButton) statusIconButton->setIcon(QIcon(status_icon_path));
+    if (saveIconButton) saveIconButton->setIcon(QIcon(save_icon_path));
+    if (loggingIconButton) loggingIconButton->setIcon(QIcon(logging_icon_path));
+}
+
+void ThrustStandGUI::updateControllerIndicator() {
+    if (controllerIndicator)
+        controllerIndicator->setText("●  " + active_controller_name.toUpper());
+}
+
+// WINDOWS
 
 void ThrustStandGUI::open_slider_window() {
     if (backend_handler->experiment_running) {
@@ -367,13 +569,13 @@ void ThrustStandGUI::open_slider_window() {
 
     if (isManual) {
         slider->setRange(cfg.min_throttle, cfg.max_throttle);
-        slider->setValue(std::clamp(tel.throttle, cfg.min_throttle, cfg.max_throttle));
-        value_type_input_field->setValidator(new QDoubleValidator((double)cfg.min_throttle, (double)cfg.max_throttle, 1, value_type_input_field));
+        slider->setValue(std::clamp(static_cast<int>(tel.throttle), cfg.min_throttle, cfg.max_throttle));
+        value_type_input_field->setValidator(new QDoubleValidator(static_cast<double>(cfg.min_throttle), static_cast<double>(cfg.max_throttle), 1, value_type_input_field));
     }
     else {
         slider->setRange(0, cfg.max_rpm);
-        slider->setValue(std::clamp((int)backend_handler->getTargetRpm(), 0, (int)cfg.max_rpm));
-        value_type_input_field->setValidator(new QDoubleValidator(0, cfg.max_rpm, 1, value_type_input_field));
+        slider->setValue(std::clamp(static_cast<int>(backend_handler->getTargetRpm()), 0, static_cast<int>(cfg.max_rpm)));
+        value_type_input_field->setValidator(new QDoubleValidator(0, static_cast<double>(cfg.max_rpm), 1, value_type_input_field));
     }
 
     layout->addWidget(slider);
@@ -458,7 +660,7 @@ void ThrustStandGUI::calibrate_parameters_window() {
     QWidget* cal_window = new QWidget(nullptr, Qt::Window);
     cal_window->setObjectName("ModernDialog");
     cal_window->setWindowTitle("Sensor Calibration");
-    cal_window->setMinimumSize(560, 850);
+    cal_window->setMinimumSize(620, 960);
     cal_window->setWindowModality(Qt::ApplicationModal);
     cal_window->setAttribute(Qt::WA_DeleteOnClose);
     cal_window->setAttribute(Qt::WA_StyledBackground, true);
@@ -466,15 +668,15 @@ void ThrustStandGUI::calibrate_parameters_window() {
     cal_window->setStyleSheet(DIALOG_STYLE);
 
     QVBoxLayout* mainLayout = new QVBoxLayout(cal_window);
-    mainLayout->setContentsMargins(32, 28, 32, 28);
-    mainLayout->setSpacing(8);
+    mainLayout->setContentsMargins(32, 22, 32, 22);
+    mainLayout->setSpacing(6);
 
     // --- Helpers ---
     auto makeSectionLabel = [cal_window](const QString& text) {
         QLabel* l = new QLabel(text, cal_window);
         l->setObjectName("SectionLabel");
-        QFont f("Segoe UI", 10, QFont::DemiBold);
-        f.setLetterSpacing(QFont::AbsoluteSpacing, 2);
+        QFont f("Segoe UI", 9, QFont::DemiBold);
+        f.setLetterSpacing(QFont::AbsoluteSpacing, 1.5);
         l->setFont(f);
         return l;
         };
@@ -482,8 +684,8 @@ void ThrustStandGUI::calibrate_parameters_window() {
     auto makeGroupTitle = [cal_window](const QString& text) {
         QLabel* l = new QLabel(text, cal_window);
         l->setObjectName("DialogHeader");
-        QFont f("Segoe UI", 13, QFont::DemiBold);
-        f.setLetterSpacing(QFont::AbsoluteSpacing, 3);
+        QFont f("Segoe UI", 12, QFont::DemiBold);
+        f.setLetterSpacing(QFont::AbsoluteSpacing, 2.5);
         l->setFont(f);
         return l;
         };
@@ -504,7 +706,7 @@ void ThrustStandGUI::calibrate_parameters_window() {
 
     auto makeNumberField = [cal_window](double value, int decimals) {
         QLineEdit* e = new QLineEdit(QString::number(value, 'f', decimals), cal_window);
-        e->setMinimumHeight(40);
+        e->setMinimumHeight(36);
         QDoubleValidator* v = new QDoubleValidator(-10000000.0, 10000000.0, 10, e);
         v->setNotation(QDoubleValidator::StandardNotation);
         v->setLocale(QLocale::c());
@@ -512,24 +714,33 @@ void ThrustStandGUI::calibrate_parameters_window() {
         return e;
         };
 
-    // --- Επικεφαλίδα ---
+    auto makeActionBtn = [cal_window](const QString& text) {
+        QPushButton* b = new QPushButton(text, cal_window);
+        b->setMinimumHeight(36);
+        b->setCursor(Qt::PointingHandCursor);
+        return b;
+        };
+
+    // --- Επικεφαλίδα & Status ---
     QLabel* header = new QLabel("SENSOR CALIBRATION (PC-SIDE)", cal_window);
     header->setObjectName("DialogHeader");
-    QFont hf("Segoe UI", 15, QFont::DemiBold);
+    QFont hf("Segoe UI", 14, QFont::DemiBold);
     hf.setLetterSpacing(QFont::AbsoluteSpacing, 3);
     header->setFont(hf);
     header->setAlignment(Qt::AlignCenter);
     mainLayout->addWidget(header);
-    mainLayout->addSpacing(14);
+
+    QLabel* statusLabel = makeHint("Thrust: Tare (0g) → Calibrate  |  Torque: Mount arm l → Tare (0g) → Calibrate");
+    statusLabel->setAlignment(Qt::AlignCenter);
+    mainLayout->addWidget(statusLabel);
+    mainLayout->addSpacing(6);
 
     // =========== CURRENT ===========
     mainLayout->addWidget(makeGroupTitle("CURRENT"));
-    mainLayout->addSpacing(4);
 
     QCheckBox* checkManualCurrent = new QCheckBox("Enable PC-Side Current Calibration", cal_window);
     checkManualCurrent->setChecked(cal.manual_current_calibration);
     checkManualCurrent->setCursor(Qt::PointingHandCursor);
-    checkManualCurrent->setMinimumHeight(34);
     mainLayout->addWidget(checkManualCurrent);
 
     mainLayout->addWidget(makeSectionLabel("SELECTED LSB (A/BIT)"));
@@ -538,122 +749,371 @@ void ThrustStandGUI::calibrate_parameters_window() {
     mainLayout->addWidget(makeHint(QString("ESP/Arduino default LSB: %1")
         .arg(cal.current_lsb_user_esp, 0, 'f', 8)));
 
-    mainLayout->addSpacing(12);
+    mainLayout->addSpacing(6);
     mainLayout->addWidget(makeDivider());
-    mainLayout->addSpacing(12);
+    mainLayout->addSpacing(6);
 
-    // =========== THRUST ===========
-    mainLayout->addWidget(makeGroupTitle("THRUST (LOAD CELL)"));
-    mainLayout->addSpacing(4);
+    // =========== THRUST (ΑΝΕΞΑΡΤΗΤΟ - L2) ===========
+    mainLayout->addWidget(makeGroupTitle("THRUST (INDEPENDENT - L2)"));
 
     QCheckBox* checkManualThrust = new QCheckBox("Enable PC-Side Thrust Calibration", cal_window);
     checkManualThrust->setChecked(cal.manual_thrust_calibration);
     checkManualThrust->setCursor(Qt::PointingHandCursor);
-    checkManualThrust->setMinimumHeight(34);
     mainLayout->addWidget(checkManualThrust);
 
-    mainLayout->addWidget(makeSectionLabel("THRUST CALIBRATION FACTOR (STEPS/GRAM)"));
+    mainLayout->addWidget(makeSectionLabel("THRUST TARE OFFSET AT 0g (L2 RAW)"));
+    QHBoxLayout* thrustTareRow = new QHBoxLayout();
+    QLineEdit* editTareNewtonOffset = makeNumberField(cal.tare_newton_offset, 1);
+    QPushButton* btnTareThrust = makeActionBtn("Tare Thrust (0g)");
+    thrustTareRow->addWidget(editTareNewtonOffset, 2);
+    thrustTareRow->addWidget(btnTareThrust, 1);
+    mainLayout->addLayout(thrustTareRow);
+
+    mainLayout->addWidget(makeSectionLabel("LIVE CALIBRATION (KNOWN WEIGHT IN GRAMS)"));
+    QHBoxLayout* thrustCalRow = new QHBoxLayout();
+    QLineEdit* editThrustKnownWeight = makeNumberField(1000.0, 1);
+    editThrustKnownWeight->setPlaceholderText("Weight (g)");
+    QPushButton* btnCalThrust = makeActionBtn("Calibrate Thrust");
+    thrustCalRow->addWidget(editThrustKnownWeight, 2);
+    thrustCalRow->addWidget(btnCalThrust, 1);
+    mainLayout->addLayout(thrustCalRow);
+
+    QHBoxLayout* thrustFactorDirLabels = new QHBoxLayout();
+    thrustFactorDirLabels->addWidget(makeSectionLabel("THRUST FACTOR (STEPS/GRAM)"), 2);
+    thrustFactorDirLabels->addWidget(makeSectionLabel("DIRECTION"), 1);
+    mainLayout->addLayout(thrustFactorDirLabels);
+
+    QHBoxLayout* thrustFactorDirRow = new QHBoxLayout();
     QLineEdit* editThrustCalibrationFactor = makeNumberField(cal.thrust_calibration_factor, 6);
-    mainLayout->addWidget(editThrustCalibrationFactor);
-    mainLayout->addSpacing(6);
-
-    mainLayout->addWidget(makeSectionLabel("TARE OFFSET (RAW ZERO VALUE)"));
-    QLineEdit* editTareNewtonOffset = makeNumberField(cal.tare_newton_offset, 2);
-    mainLayout->addWidget(editTareNewtonOffset);
-    mainLayout->addSpacing(6);
-
-    mainLayout->addWidget(makeSectionLabel("ROTATION DIRECTION"));
     QComboBox* comboDirection = new QComboBox(cal_window);
-    comboDirection->setMinimumHeight(40);
+    comboDirection->setMinimumHeight(36);
     comboDirection->addItem("Standard (1.0)", 1.0);
     comboDirection->addItem("Inverted (-1.0)", -1.0);
-    int dirIndex = (cal.direction_sign > 0) ? 0 : 1;
-    comboDirection->setCurrentIndex(dirIndex);
-    mainLayout->addWidget(comboDirection);
+    comboDirection->setCurrentIndex((cal.direction_sign > 0) ? 0 : 1);
+    thrustFactorDirRow->addWidget(editThrustCalibrationFactor, 2);
+    thrustFactorDirRow->addWidget(comboDirection, 1);
+    mainLayout->addLayout(thrustFactorDirRow);
 
-    mainLayout->addSpacing(12);
+    mainLayout->addSpacing(6);
     mainLayout->addWidget(makeDivider());
-    mainLayout->addSpacing(12);
+    mainLayout->addSpacing(6);
 
-    // =========== TORQUE ===========
-    mainLayout->addWidget(makeGroupTitle("TORQUE (LOAD CELLS)"));
-    mainLayout->addSpacing(4);
+    // =========== TEST BENCH GEOMETRY ===========
+    mainLayout->addWidget(makeGroupTitle("TEST BENCH GEOMETRY"));
+
+    QHBoxLayout* geomLabels = new QHBoxLayout();
+    geomLabels->addWidget(makeSectionLabel("CELL OFFSET a (cm)"), 1);
+    geomLabels->addWidget(makeSectionLabel("CALIBRATION ARM l (cm)"), 1);
+    geomLabels->addWidget(makeSectionLabel("LENGTH FACTOR K"), 1);
+    mainLayout->addLayout(geomLabels);
+
+    QHBoxLayout* geomRow = new QHBoxLayout();
+    QLineEdit* editGeomA = makeNumberField(cal.geom_a_cm, 2);
+    QLineEdit* editGeomL = makeNumberField(cal.geom_l_cm, 2);
+
+    QLabel* labelK = new QLabel(cal_window);
+    labelK->setObjectName("HintLabel");
+    labelK->setAlignment(Qt::AlignCenter);
+    labelK->setMinimumHeight(36);
+
+    geomRow->addWidget(editGeomA, 1);
+    geomRow->addWidget(editGeomL, 1);
+    geomRow->addWidget(labelK, 1);
+    mainLayout->addLayout(geomRow);
+
+    auto updateKLabel = [editGeomA, editGeomL, labelK]() {
+        double a = editGeomA->text().toDouble();
+        double l = editGeomL->text().toDouble();
+        if (l <= a || (l + a) == 0.0) {
+            labelK->setText("Invalid (l > a)");
+            labelK->setStyleSheet("color: #ff5555; font-weight: bold;");
+        }
+        else {
+            double K = (l - a) / (l + a);
+            labelK->setText(QString("K = %1").arg(K, 0, 'f', 4));
+            labelK->setStyleSheet("color: #50fa7b; font-weight: bold;");
+        }
+        };
+
+    updateKLabel();
+    connect(editGeomA, &QLineEdit::textChanged, cal_window, updateKLabel);
+    connect(editGeomL, &QLineEdit::textChanged, cal_window, updateKLabel);
+
+    mainLayout->addSpacing(6);
+    mainLayout->addWidget(makeDivider());
+    mainLayout->addSpacing(6);
+
+    // =========== TORQUE (L1, L3 + L2 CROSS-TALK) ===========
+    mainLayout->addWidget(makeGroupTitle("TORQUE (L1, L3 + THRUST CROSS-TALK)"));
 
     QCheckBox* checkManualTorque = new QCheckBox("Enable PC-Side Torque Calibration", cal_window);
     checkManualTorque->setChecked(cal.manual_torque_calibration);
     checkManualTorque->setCursor(Qt::PointingHandCursor);
-    checkManualTorque->setMinimumHeight(34);
     mainLayout->addWidget(checkManualTorque);
 
-    mainLayout->addWidget(makeSectionLabel("TORQUE CALIBRATION FACTOR"));
-    QLineEdit* editTorqueCalibrationFactor = makeNumberField(cal.torque_calibration_factor, 6);
-    mainLayout->addWidget(editTorqueCalibrationFactor);
-    mainLayout->addSpacing(6);
+    mainLayout->addWidget(makeSectionLabel("TORQUE TARE OFFSETS AT 0g WITH ARM l (L1  |  L3)"));
+    QHBoxLayout* torqueTareRow = new QHBoxLayout();
+    QLineEdit* editTareL1 = makeNumberField(cal.tare_l1, 1);
+    QLineEdit* editTareL3 = makeNumberField(cal.tare_l3, 1);
+    QPushButton* btnTareTorque = makeActionBtn("Tare Torque (0g)");
+    torqueTareRow->addWidget(editTareL1, 1);
+    torqueTareRow->addWidget(editTareL3, 1);
+    torqueTareRow->addWidget(btnTareTorque, 1);
+    mainLayout->addLayout(torqueTareRow);
 
-    mainLayout->addWidget(makeSectionLabel("TARE TORQUE OFFSET (RAW ZERO VALUE)"));
-    QLineEdit* editTareTorqueOffset = makeNumberField(cal.tare_torque_offset, 2);
-    mainLayout->addWidget(editTareTorqueOffset);
+    mainLayout->addWidget(makeSectionLabel("LIVE CALIBRATION ON ARM l (KNOWN WEIGHT IN GRAMS)"));
+    QHBoxLayout* torqueCalRow = new QHBoxLayout();
+    QLineEdit* editTorqueKnownWeight = makeNumberField(500.0, 1);
+    editTorqueKnownWeight->setPlaceholderText("Weight (g)");
+    QPushButton* btnCalTorque = makeActionBtn("Calibrate Torque");
+    torqueCalRow->addWidget(editTorqueKnownWeight, 2);
+    torqueCalRow->addWidget(btnCalTorque, 1);
+    mainLayout->addLayout(torqueCalRow);
+
+    QHBoxLayout* torqueMatLabels = new QHBoxLayout();
+    torqueMatLabels->addWidget(makeSectionLabel("TORQUE COEFF B1 (K·L1 + L3)"), 1);
+    torqueMatLabels->addWidget(makeSectionLabel("CROSS-TALK COEFF B2 (L2)"), 1);
+    mainLayout->addLayout(torqueMatLabels);
+
+    QHBoxLayout* torqueMatRow = new QHBoxLayout();
+    QLineEdit* editB1 = makeNumberField(cal.mat_B1, 8);
+    QLineEdit* editB2 = makeNumberField(cal.mat_B2, 8);
+    torqueMatRow->addWidget(editB1, 1);
+    torqueMatRow->addWidget(editB2, 1);
+    mainLayout->addLayout(torqueMatRow);
 
     mainLayout->addStretch();
 
     // --- Apply ---
-    QPushButton* btnConfirm = new QPushButton("Apply Calibration", cal_window);
+    QPushButton* btnConfirm = new QPushButton("Apply & Save Calibration", cal_window);
     btnConfirm->setObjectName("PrimaryButton");
-    btnConfirm->setFixedHeight(48);
+    btnConfirm->setFixedHeight(46);
     btnConfirm->setCursor(Qt::PointingHandCursor);
     mainLayout->addWidget(btnConfirm);
 
+    // =========================================================================
+    // CALLBACKS & SAMPLING (Ανεξάρτητα Tare για Thrust & Torque)
+    // =========================================================================
+    auto tareT = std::make_shared<std::array<double, 3>>(
+        std::array<double, 3>{cal.tare_l1, cal.tare_newton_offset, cal.tare_l3});
+    auto tareQ = std::make_shared<std::array<double, 3>>(
+        std::array<double, 3>{cal.tare_l1, cal.tare_newton_offset, cal.tare_l3});
+
+    auto setCalButtonsEnabled = [btnTareThrust, btnCalThrust, btnTareTorque, btnCalTorque, btnConfirm](bool enabled) {
+        btnTareThrust->setEnabled(enabled);
+        btnCalThrust->setEnabled(enabled);
+        btnTareTorque->setEnabled(enabled);
+        btnCalTorque->setEnabled(enabled);
+        btnConfirm->setEnabled(enabled);
+        };
+
+    QPointer<QWidget> safeWindow(cal_window);
+
+    auto runSampling3 = [this, safeWindow, statusLabel, setCalButtonsEnabled](
+        const QString& samplingName,
+        std::function<void(std::array<double, 3>)> onDone)
+        {
+            setCalButtonsEnabled(false);
+            statusLabel->setText(QString("Sampling %1 (L1, L2, L3)... keep stand steady").arg(samplingName));
+
+            backend_handler->startSamplingforTorque(samplingName,
+                [safeWindow, onDone, setCalButtonsEnabled](std::array<double, 3> avg) {
+                    if (!safeWindow) return;
+                    onDone(avg);
+                    setCalButtonsEnabled(true);
+                },
+                [safeWindow, statusLabel, setCalButtonsEnabled](const QString& errorMsg) {
+                    if (!safeWindow) return;
+                    statusLabel->setText("Error: " + errorMsg);
+                    QMessageBox::warning(safeWindow, "Sampling Error", errorMsg);
+                    setCalButtonsEnabled(true);
+                });
+        };
+
+    // --- 1. TARE THRUST (0g) ---
+    connect(btnTareThrust, &QPushButton::clicked, cal_window,
+        [runSampling3, tareT, editTareNewtonOffset, statusLabel]() {
+            runSampling3("Thrust Tare (0g)", [tareT, editTareNewtonOffset, statusLabel](std::array<double, 3> avg) {
+                *tareT = avg;
+                editTareNewtonOffset->setText(QString::number(avg[1], 'f', 1));
+                statusLabel->setText("Thrust Tare OK. Place Thrust weight and click Calibrate Thrust.");
+                });
+        });
+
+    // --- 2. CALIBRATE THRUST ---
+    connect(btnCalThrust, &QPushButton::clicked, cal_window,
+        [&cal, runSampling3, tareT, editThrustKnownWeight, editTareNewtonOffset,
+        editThrustCalibrationFactor, checkManualThrust, statusLabel]() {
+            double grams = editThrustKnownWeight->text().toDouble();
+            if (grams <= 0.0) {
+                statusLabel->setText("Error: Enter a valid Thrust weight (> 0 g).");
+                return;
+            }
+
+            // Αν ο χρήστης άλλαξε χειροκίνητα το L2 tare, το σεβόμαστε
+            double t1 = (*tareT)[0];
+            double t2 = editTareNewtonOffset->text().toDouble();
+            double t3 = (*tareT)[2];
+
+            runSampling3("Thrust Load",
+                [&cal, grams, t1, t2, t3, editThrustCalibrationFactor, checkManualThrust, statusLabel](std::array<double, 3> avg) {
+                    double l1 = avg[0] - t1;
+                    double l2 = avg[1] - t2;
+                    double l3 = avg[2] - t3;
+
+                    if (std::abs(l2) < 10.0) {
+                        statusLabel->setText(QString("Warning: Thrust raw change too small (%1).").arg(l2, 0, 'f', 1));
+                        return;
+                    }
+
+                    double factor = l2 / grams; // steps / gram
+                    editThrustCalibrationFactor->setText(QString::number(factor, 'f', 6));
+                    checkManualThrust->setChecked(true);
+
+                    // Αποθήκευση καθαρών διαφορών (ΔL1, ΔL2, ΔL3) για το Torque cross-talk
+                    cal.ref_T_l1 = l1;
+                    cal.ref_T_l2 = l2;
+                    cal.ref_T_l3 = l3;
+                    cal.has_thrust_ref = true;
+
+                    statusLabel->setText(QString("Thrust Calibrated! Factor: %1 (cross-talk ref saved)").arg(factor, 0, 'f', 4));
+                });
+        });
+
+    // --- 3. TARE TORQUE (0g με τον βραχίονα l πάνω) ---
+    connect(btnTareTorque, &QPushButton::clicked, cal_window,
+        [runSampling3, tareQ, editTareL1, editTareL3, statusLabel]() {
+            runSampling3("Torque Tare (0g)", [tareQ, editTareL1, editTareL3, statusLabel](std::array<double, 3> avg) {
+                *tareQ = avg;
+                editTareL1->setText(QString::number(avg[0], 'f', 1));
+                editTareL3->setText(QString::number(avg[2], 'f', 1));
+                statusLabel->setText("Torque Tare OK. Hang weight on arm l and click Calibrate Torque.");
+                });
+        });
+
+    // --- 4. CALIBRATE TORQUE ---
+    connect(btnCalTorque, &QPushButton::clicked, cal_window,
+        [&cal, runSampling3, tareQ, editTorqueKnownWeight, editGeomA, editGeomL,
+        editTareL1, editTareL3, editB1, editB2, checkManualTorque, statusLabel]() {
+            double grams = editTorqueKnownWeight->text().toDouble();
+            double a = editGeomA->text().toDouble();
+            double l = editGeomL->text().toDouble();
+
+            if (grams <= 0.0 || l <= a || (l + a) == 0.0) {
+                statusLabel->setText("Error: Check weight (> 0 g) and geometry (l > a).");
+                return;
+            }
+
+            double K = (l - a) / (l + a);
+            double Q_cal = (grams / 1000.0) * cal.gravity * (l / 100.0); // N·m
+
+            double t1 = editTareL1->text().toDouble();
+            double t2 = (*tareQ)[1];
+            double t3 = editTareL3->text().toDouble();
+
+            runSampling3("Torque Load",
+                [&cal, K, Q_cal, t1, t2, t3, editB1, editB2, checkManualTorque, statusLabel](std::array<double, 3> avg) {
+                    double l1_Q = avg[0] - t1;
+                    double l2_Q = avg[1] - t2;
+                    double l3_Q = avg[2] - t3;
+                    double P_Q = K * l1_Q + l3_Q;
+
+                    double B1 = 0.0, B2 = 0.0;
+
+                    if (cal.has_thrust_ref) {
+                        double P_T = K * cal.ref_T_l1 + cal.ref_T_l3;
+                        double det = P_T * l2_Q - cal.ref_T_l2 * P_Q;
+
+                        if (std::abs(det) < 1e-6) {
+                            statusLabel->setText("Error: Matrix determinant too small. Check loads.");
+                            return;
+                        }
+                        B1 = (-Q_cal * cal.ref_T_l2) / det;
+                        B2 = (Q_cal * P_T) / det;
+                        statusLabel->setText(QString("Torque Calibrated (with L2 cross-talk)! K=%1, τ=%2 N·m")
+                            .arg(K, 0, 'f', 2).arg(Q_cal, 0, 'f', 4));
+                    }
+                    else {
+                        if (std::abs(P_Q) < 500.0) {
+                            statusLabel->setText(QString("Warning: Torque raw change too small (%1).").arg(P_Q, 0, 'f', 1));
+                            return;
+                        }
+                        B1 = Q_cal / P_Q;
+                        B2 = 0.0;
+                        statusLabel->setText(QString("Torque Calibrated (independent, B2=0)! K=%1, τ=%2 N·m")
+                            .arg(K, 0, 'f', 2).arg(Q_cal, 0, 'f', 4));
+                    }
+
+                    editB1->setText(QString::number(B1, 'f', 8));
+                    editB2->setText(QString::number(B2, 'f', 8));
+                    checkManualTorque->setChecked(true);
+                });
+        });
+
+    // --- APPLY ---
     connect(btnConfirm, &QPushButton::clicked, this, [this, &cal,
         checkManualCurrent, editLsbSelected,
-        checkManualThrust, editThrustCalibrationFactor, comboDirection, editTareNewtonOffset,
-        checkManualTorque, editTorqueCalibrationFactor, editTareTorqueOffset,
+        checkManualThrust, editThrustCalibrationFactor, comboDirection,
+        editTareL1, editTareNewtonOffset, editTareL3,
+        checkManualTorque, editGeomA, editGeomL, editB1, editB2,
         cal_window]() {
 
-            // Διαβάζουμε τις τιμές του UI
-            bool  next_manual_current = checkManualCurrent->isChecked();
-            float next_lsb = editLsbSelected->text().toFloat();
+            double next_geom_a = editGeomA->text().toDouble();
+            double next_geom_l = editGeomL->text().toDouble();
+            if (next_geom_l <= next_geom_a) {
+                QMessageBox::warning(cal_window, "Invalid Geometry", "Calibration arm (l) must be greater than offset (a).");
+                return;
+            }
 
-            bool  next_manual_thrust = checkManualThrust->isChecked();
-            float next_thrust_factor = editThrustCalibrationFactor->text().toFloat();
-            float next_direction = comboDirection->currentData().toFloat();
-            float next_tare_thrust = editTareNewtonOffset->text().toFloat();
+            bool   next_manual_current = checkManualCurrent->isChecked();
+            double next_lsb = editLsbSelected->text().toDouble();
 
-            bool  next_manual_torque = checkManualTorque->isChecked();
-            float next_torque_factor = editTorqueCalibrationFactor->text().toFloat();
-            float next_tare_torque = editTareTorqueOffset->text().toFloat();
+            bool   next_manual_thrust = checkManualThrust->isChecked();
+            double next_thrust_factor = editThrustCalibrationFactor->text().toDouble();
+            double next_direction = comboDirection->currentData().toDouble();
 
-            // Έλεγχος αν άλλαξε οτιδήποτε για το Unsaved Indicator
-            if (cal.manual_current_calibration != next_manual_current ||
+            double next_tare_l1 = editTareL1->text().toDouble();
+            double next_tare_thrust = editTareNewtonOffset->text().toDouble();
+            double next_tare_l3 = editTareL3->text().toDouble();
+
+            bool   next_manual_torque = checkManualTorque->isChecked();
+            double next_B1 = editB1->text().toDouble();
+            double next_B2 = editB2->text().toDouble();
+
+            bool changed = (cal.manual_current_calibration != next_manual_current ||
                 cal.current_lsb_user_selected != next_lsb ||
                 cal.manual_thrust_calibration != next_manual_thrust ||
                 (cal.thrust_calibration_factor != next_thrust_factor && next_thrust_factor != 0) ||
                 cal.direction_sign != next_direction ||
+                cal.tare_l1 != next_tare_l1 ||
                 cal.tare_newton_offset != next_tare_thrust ||
+                cal.tare_l3 != next_tare_l3 ||
                 cal.manual_torque_calibration != next_manual_torque ||
-                (cal.torque_calibration_factor != next_torque_factor && next_torque_factor != 0) ||
-                cal.tare_torque_offset != next_tare_torque)
-            {
-                backend_handler->unsaved_settings_changes = true;
-                this->updateBottomToolbar();
-            }
+                cal.geom_a_cm != next_geom_a ||
+                cal.geom_l_cm != next_geom_l ||
+                cal.mat_B1 != next_B1 ||
+                cal.mat_B2 != next_B2);
 
-            // Εφαρμογή Current
             cal.manual_current_calibration = next_manual_current;
             cal.current_lsb_user_selected = next_lsb;
-
-            // Εφαρμογή Thrust
             cal.manual_thrust_calibration = next_manual_thrust;
             if (next_thrust_factor != 0) cal.thrust_calibration_factor = next_thrust_factor;
             cal.direction_sign = next_direction;
+            cal.tare_l1 = next_tare_l1;
             cal.tare_newton_offset = next_tare_thrust;
-
-            // Εφαρμογή Torque
+            cal.tare_l3 = next_tare_l3;
             cal.manual_torque_calibration = next_manual_torque;
-            if (next_torque_factor != 0) cal.torque_calibration_factor = next_torque_factor;
-            cal.tare_torque_offset = next_tare_torque;
+            cal.geom_a_cm = next_geom_a;
+            cal.geom_l_cm = next_geom_l;
+            cal.mat_B1 = next_B1;
+            cal.mat_B2 = next_B2;
+
+            if (changed) {
+                this->saveSettings();
+                this->updateBottomToolbar();
+            }
 
             backend_handler->playAudio(backend_handler->audio_click_sfx_volume, "MainClick");
-
             cal_window->close();
         });
 
@@ -783,11 +1243,11 @@ void ThrustStandGUI::tune_controller_window() {
 
     connect(btnConfirm, &QPushButton::clicked, this, [=]() {
         QString selectedName = selectControllerBox->currentText();
-        Controller* ctrl = backend_handler->registered_controllers.value(selectedName, nullptr);
+        Controller* ctrler = backend_handler->registered_controllers.value(selectedName, nullptr);
 
-        if (ctrl) {
+        if (ctrler) {
             // 1. Παίρνουμε τις παλιές παραμέτρους για να δούμε αν άλλαξε κάτι
-            QVector<QPair<QString, double>> old_params = ctrl->return_parameter_list();
+            QVector<QPair<QString, double>> old_params = ctrler->return_parameter_list();
             QMap<QString, double> old_map;
             for (const auto& p : old_params) {
                 old_map.insert(p.first, p.second);
@@ -811,7 +1271,7 @@ void ThrustStandGUI::tune_controller_window() {
 
                 // 2. Συγχρονισμός με τις μεταβλητές που διαβάζει η saveSettings()
                 if (key == "Throttle Increase Step") {
-                    cfg.throttle_increase_step = static_cast<int>(qRound(new_val));
+                    c.throttle_step = static_cast<int>(qRound(new_val));
                 }
                 else if (key == "Kp Value") c.Kp = new_val;
                 else if (key == "Ki Value") c.Ki = new_val;
@@ -822,7 +1282,7 @@ void ThrustStandGUI::tune_controller_window() {
                 else if (key == "Wo (Observer Bandwidth)") c.wo = new_val;
             }
 
-            ctrl->set_new_parameters(updated_params);
+            ctrler->set_new_parameters(updated_params);
             this->backend_handler->setActiveController(selectedName);
 
             active_controller_name = selectedName;
@@ -843,206 +1303,9 @@ void ThrustStandGUI::tune_controller_window() {
     tune_controller_window->show();
 }
 
-QFrame* ThrustStandGUI::createBottomToolbar() {
-    QFrame* toolbarFrame = new QFrame();
-    toolbarFrame->setObjectName("BottomToolbar");
-    toolbarFrame->setFixedHeight(100);
-    toolbarFrame->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    toolbarFrame->setStyleSheet(
-        "QFrame#BottomToolbar {"
-        "   background-color: rgba(8, 14, 28, 230);"
-        "   border-top: 1px solid rgba(255, 255, 255, 40);"
-        "   border-bottom: none; border-left: none; border-right: none;"
-        "}"
-    );
-
-    QHBoxLayout* toolbarLayout = new QHBoxLayout(toolbarFrame);
-    toolbarLayout->setContentsMargins(20, 0, 20, 0);
-    toolbarLayout->setSpacing(10);
-
-    int clickVol = backend_handler->audio_click_sfx_volume;
-
-    auto createIcon = [&](const QString& iconPath, IconType type) {
-        QPushButton* btn = new QPushButton();
-        btn->setFixedSize(90, 90);
-        btn->setIcon(QIcon(iconPath));
-        btn->setIconSize(QSize(70, 70));
-        btn->setCursor(Qt::PointingHandCursor);
-        btn->setStyleSheet(
-            "QPushButton { background: transparent; border: none; border-radius: 18px; }"
-            "QPushButton:hover { background-color: rgba(255, 255, 255, 28); }"
-            "QPushButton:pressed { background-color: rgba(255, 255, 255, 50); }"
-        );
-
-        switch (type) {
-        case Mode:
-            firstIconButton = btn;
-            QObject::connect(btn, &QPushButton::clicked, this, [this]() {
-                backend_handler->playAudio(backend_handler->audio_click_sfx_volume, "MainClick");
-                this->changeFunctionMode();
-                });
-            break;
-        case Scene:
-            secondIconButton = btn;
-            QObject::connect(btn, &QPushButton::clicked, this, [this]() {
-                backend_handler->playAudio(backend_handler->audio_click_sfx_volume, "MainClick");
-                this->changeScene();
-                });
-            break;
-        case EscapeExperiment:
-            thirdIconButton = btn;
-            QObject::connect(btn, &QPushButton::clicked, this, [this]() {
-                backend_handler->playAudio(backend_handler->audio_click_sfx_volume, "MainClick");
-                this->escapeExperiment();
-                });
-            break;
-        case Settings:
-            QObject::connect(btn, &QPushButton::clicked, this, [this]() {
-                backend_handler->playAudio(backend_handler->audio_click_sfx_volume, "MainClick");
-                this->chooseSettings();
-                });
-            break;
-        case Calibration:
-            QObject::connect(btn, &QPushButton::clicked, this, [this]() {
-                backend_handler->playAudio(backend_handler->audio_click_sfx_volume, "MainClick");
-                this->calibrate_parameters_window();
-                }); 
-            break;
-        case Propeller:
-            QObject::connect(btn, &QPushButton::clicked, this, [this]() {
-                backend_handler->playAudio(backend_handler->audio_click_sfx_volume, "MainClick");
-                this->inspect_propeller_logs();
-                });
-            break;
-        case Logging:
-            loggingIconButton = btn;
-            QObject::connect(btn, &QPushButton::clicked, this, [this]() {
-                this->updateBottomToolbar();
-                });
-            break;
-        case Tuning:
-            controllerTuningIconButton = btn;
-            QObject::connect(btn, &QPushButton::clicked, this, [this]() {
-                backend_handler->playAudio(backend_handler->audio_click_sfx_volume, "MainClick");
-                this->tune_controller_window();
-                });
-            break;
-        case StopMotor:
-            stopMotorIconButton = btn;
-            QObject::connect(btn, &QPushButton::clicked, this, [this]() {
-                backend_handler->playAudio(backend_handler->audio_click_sfx_volume, "MainClick");
-                this->stopMotor();
-                });
-            break;
-        case Status:
-            statusIconButton = btn;
-            break;
-        case Save:
-            saveIconButton = btn;
-            QObject::connect(btn, &QPushButton::clicked, this, [this]() {
-                if (backend_handler->unsaved_settings_changes) {
-                    backend_handler->playAudio(backend_handler->audio_click_sfx_volume, "MainClick");
-                    this->saveSettings();
-                }
-                });
-            break;
-        }
-
-        return btn;
-        };
-
-    toolbarLayout->addWidget(createIcon(first_icon_path, Mode));
-    toolbarLayout->addWidget(createIcon(second_icon_path, Scene));
-    toolbarLayout->addWidget(createIcon(third_icon_path, EscapeExperiment));
-    toolbarLayout->addWidget(createIcon(controller_tuning_icon_path, Tuning));
-    toolbarLayout->addWidget(createIcon(CALIBRATIONICONPATH, Calibration));
-    toolbarLayout->addWidget(createIcon(PROPELLERICONPATH, Propeller));
-    toolbarLayout->addWidget(createIcon(stop_motor_icon_path, StopMotor));
-    toolbarLayout->addWidget(createIcon(status_icon_path, Status));
-    toolbarLayout->addWidget(createIcon(logging_icon_path, Logging));
-    controllerIndicator = new QLabel();
-    controllerIndicator->setObjectName("ControllerPill");
-    controllerIndicator->setAlignment(Qt::AlignCenter);
-    controllerIndicator->setFixedHeight(36);
-    controllerIndicator->setMinimumWidth(170);
-    controllerIndicator->setToolTip("Active controller");
-    controllerIndicator->setStyleSheet(
-        "QLabel#ControllerPill {"
-        "  background: rgba(30,144,255,28); color: #7dc3ff;"
-        "  border: 1px solid rgba(30,144,255,120); border-radius: 18px;"
-        "  padding: 0 16px; font-family: 'Segoe UI'; font-size: 14px; font-weight: 700;"
-        "}");
-    toolbarLayout->addSpacing(8);
-    toolbarLayout->addWidget(controllerIndicator);
-    updateControllerIndicator();
-
-    toolbarLayout->addStretch(2);
-
-    auto createBottomButton = [&](const QString& text, std::function<void()> callback) {
-        QPushButton* btn = new QPushButton(text);
-        btn->setFixedHeight(52);
-        btn->setMinimumWidth(150);
-        btn->setMaximumWidth(text == "Choose Log Location" ? 290 : 250);
-        btn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        btn->setCursor(Qt::PointingHandCursor);
-        btn->setStyleSheet(QString(
-            "QPushButton {"
-            "   background-color: rgba(255, 255, 255, 12);"
-            "   color: #e2e8f0;"
-            "   border: 1px solid rgba(255, 255, 255, 70);"
-            "   border-radius: 26px;"
-            "   padding: 0 14px;"
-            "   font-family: 'Segoe UI'; font-size: 18px; font-weight: 600;"
-            "}"
-            "QPushButton:hover { background-color: rgba(30, 144, 255, 60); border-color: %1; color: white; }"
-            "QPushButton:pressed { background-color: rgba(30, 144, 255, 110); }"
-        ).arg(THEME_COLOR));
-        QObject::connect(btn, &QPushButton::clicked, this, [this, callback]() {
-            backend_handler->playAudio(backend_handler->audio_click_sfx_volume, "MainClick");
-            callback();
-            });
-        return btn;
-        };
-
-    toolbarLayout->addWidget(createBottomButton("Open Log File", [this]() { backend_handler->openLogFile(); }));
-    toolbarLayout->addWidget(createBottomButton("Choose Log Location", [this]() { backend_handler->chooseLogLocation(); }));
-    toolbarLayout->addWidget(createBottomButton("Serial Control", [this]() { this->serial_control(); }));
-    toolbarLayout->addWidget(createIcon(save_icon_path, Save));
-    toolbarLayout->addWidget(createIcon(SETTINGSICONPATH, Settings));
-
-    return toolbarFrame;
-}
-
-void ThrustStandGUI::updateBottomToolbar() {
-    if (current_scene == "GRAPH") second_icon_path = HOMEICONPATH;
-    else second_icon_path = GRAPHICONPATH;
-
-    if (backend_handler->experiment_running) third_icon_path = EXPERIMENT_RUNNING_ICONPATH;
-    else third_icon_path = EXPERIMENT_NOT_RUNNING_ICONPATH;
-
-    if (backend_handler->is_armed) status_icon_path = ARMED_ICONPATH;
-    else status_icon_path = DISARMED_ICONPATH;
-
-    if (backend_handler->unsaved_settings_changes) save_icon_path = SAVEICONPATH;
-    else save_icon_path = SAVEICON_LOW_OPACITY_PATH;
-
-    if (backend_handler->write_logs) logging_icon_path = LOGGING_ON_ICONPATH;
-    else logging_icon_path = LOGGING_OFF_ICONPATH;
-
-    if (firstIconButton) {
-        first_icon_path = (backend_handler->get_function_mode() == "Basic") ? BASIC_MODE_ICONPATH : EXPERIMENT_MODE_ICONPATH;
-        firstIconButton->setIcon(QIcon(first_icon_path));
-    }
-    if (secondIconButton) secondIconButton->setIcon(QIcon(second_icon_path));
-    if (thirdIconButton) thirdIconButton->setIcon(QIcon(third_icon_path));
-    if (statusIconButton) statusIconButton->setIcon(QIcon(status_icon_path));
-    if (saveIconButton) saveIconButton->setIcon(QIcon(save_icon_path));
-    if (loggingIconButton) loggingIconButton->setIcon(QIcon(logging_icon_path));
-}
-
-void ThrustStandGUI::updateControllerIndicator() {
-    if (controllerIndicator)
-        controllerIndicator->setText("●  " + active_controller_name.toUpper());
+void ThrustStandGUI::inspect_propeller_logs_window() {
+    PropellerWindow* propWindow = new PropellerWindow(backend_handler);
+    propWindow->show();
 }
 
 void ThrustStandGUI::changeFunctionMode() {
@@ -1063,7 +1326,7 @@ void ThrustStandGUI::changeFunctionMode() {
     }
 }
 
-// DIFFERENT
+// FUNCTIONS
 
 void ThrustStandGUI::updateControllers() {
 
@@ -1072,8 +1335,8 @@ void ThrustStandGUI::updateControllers() {
 
     if (backend_handler->step_controller) {
         backend_handler->step_controller->set_new_parameters({
-            qMakePair(QString("Throttle Increase Step"), (double)cfg.throttle_increase_step)
-            });
+            qMakePair(QString("Throttle Increase Step"), static_cast<double>(ctrl.throttle_step)) });
+           
     }
     if (backend_handler->pid_controller) {
         backend_handler->pid_controller->set_new_parameters({
@@ -1109,11 +1372,6 @@ void ThrustStandGUI::escapeExperiment() {
     }
 }
 
-void ThrustStandGUI::inspect_propeller_logs() {
-    PropellerWindow* propWindow = new PropellerWindow(backend_handler);
-    propWindow->show();
-} 
-
 void ThrustStandGUI::updateArmedState(bool new_arm_status) {
 
     backend_handler->is_armed = new_arm_status;
@@ -1136,7 +1394,7 @@ double ThrustStandGUI::getThrottlePercentage(int value) {
     return backend_handler->getThrottlePercentage(value);
 }
 
-void ThrustStandGUI::serial_control() {
+void ThrustStandGUI::serial_control_window() {
     QWidget* selection_window = new QWidget(nullptr, Qt::Window);
     selection_window->setObjectName("ModernDialog");
     selection_window->setWindowTitle("Serial Control");
@@ -1305,8 +1563,12 @@ void ThrustStandGUI::setupSettingsFields() {
         { "Thrust Cal Factor:", "", "", true, &cal.thrust_calibration_factor, SettingsElements::Double },
         { "Thrust Tare (RAW):", "", "", true, &cal.tare_newton_offset, SettingsElements::Double },
         { "Direction Sign:", "", "", true, &cal.direction_sign, SettingsElements::Double },
-        { "Torque Cal Factor:", "", "", true, &cal.torque_calibration_factor, SettingsElements::Double },
-        { "Torque Tare (RAW):", "", "", true, &cal.tare_torque_offset, SettingsElements::Double },
+        { "Torque Tare L1 (RAW):", "", "", true, &cal.tare_l1, SettingsElements::Double },
+        { "Torque Tare L3 (RAW):", "", "", true, &cal.tare_l3, SettingsElements::Double },
+        { "Torque Geom Offset a (cm):", "", "", true, &cal.geom_a_cm, SettingsElements::Double },
+        { "Torque Geom Arm l (cm):", "", "", true, &cal.geom_l_cm, SettingsElements::Double },
+        { "Torque Coeff B1:", "", "", true, &cal.mat_B1, SettingsElements::Double },
+        { "Torque Coeff B2:", "", "", true, &cal.mat_B2, SettingsElements::Double },
         { "Current LSB Selected:", "", "", true, &cal.current_lsb_user_selected, SettingsElements::Double },
         // ==========================================
 
@@ -1333,10 +1595,6 @@ void ThrustStandGUI::setupSettingsFields() {
 }
 
 void ThrustStandGUI::chooseSettings() {
-    auto& cfg = backend_handler->cfg;
-    auto& cal = backend_handler->cal;
-    auto& tel = backend_handler->tel;
-    auto& mqttcfg = backend_handler->mqttcfg;
 
     for (auto& field : settings_fields) {
         field.entry = nullptr;
@@ -1393,9 +1651,15 @@ void ThrustStandGUI::chooseSettings() {
             field.labeltext == "Thrust Cal Factor:" ||
             field.labeltext == "Thrust Tare (RAW):" ||
             field.labeltext == "Direction Sign:" ||
-            field.labeltext == "Torque Cal Factor:" ||
-            field.labeltext == "Torque Tare (RAW):" ||
-            field.labeltext == "Current LSB Selected:") {
+            field.labeltext == "Current LSB Selected:" ||
+            // --- Πρόσθεσε αυτά τα 6 ---
+            field.labeltext == "Torque Tare L1 (RAW):" ||
+            field.labeltext == "Torque Tare L3 (RAW):" ||
+            field.labeltext == "Torque Geom Offset a (cm):" ||
+            field.labeltext == "Torque Geom Arm l (cm):" ||
+            field.labeltext == "Torque Coeff B1:" ||
+            field.labeltext == "Torque Coeff B2:")
+        {
             continue;
         }
 
@@ -1590,8 +1854,7 @@ void ThrustStandGUI::chooseSettings() {
 
         if (backend_handler->step_controller) {
             backend_handler->step_controller->set_new_parameters({
-                qMakePair(QString("Throttle Increase Step"), (double)backend_handler->cfg.throttle_increase_step)
-                });
+                qMakePair(QString("Throttle Increase Step"),  static_cast<double>(backend_handler->ctrl_cfg.throttle_step)) });      
         }
         if (backend_handler->pid_controller) {
             backend_handler->pid_controller->set_new_parameters({
@@ -1677,7 +1940,7 @@ void ThrustStandGUI::saveSettings() {
         }
         else if (field.type == SettingsElements::Double) {
             double val = *(static_cast<double*>(field.targetVar));
-            valueStr = QString::number(val, 'f', 2);
+            valueStr = QString::number(val, 'g', 12);
         }
         else if (field.type == SettingsElements::String) {
             QString* target = static_cast<QString*>(field.targetVar);
@@ -1994,12 +2257,13 @@ void ThrustStandGUI::customizeExperiment() {
                 *static_cast<int*>(field.targetVar) = getEntryText(field.labeltext).toInt();
                 continue;
             }
-
-			else if (field.type == SettingsElements::Double) {
-				*static_cast<double*>(field.targetVar) = getEntryText(field.labeltext).toDouble();
-				continue;
-			}
-
+            else if (field.type == SettingsElements::Double) {
+                if (auto* cb = qobject_cast<QComboBox*>(field.entry))
+                    *static_cast<double*>(field.targetVar) = cb->currentText().toDouble();
+                else
+                    *static_cast<double*>(field.targetVar) = getEntryText(field.labeltext).toDouble();
+                continue;
+            }
             else if (field.type == SettingsElements::String) {
                 QComboBox* propBox = qobject_cast<QComboBox*>(findEntryByLabel(field.labeltext));
                 if (propBox) {
@@ -2082,15 +2346,6 @@ void ThrustStandGUI::create_approve_window() {
     QVBoxLayout* layout = new QVBoxLayout(approve_window);
     layout->setContentsMargins(32, 28, 32, 28);
     layout->setSpacing(12);
-
-    auto makeSectionLabel = [approve_window](const QString& text) {
-        QLabel* l = new QLabel(text, approve_window);
-        l->setObjectName("SectionLabel");
-        QFont f("Segoe UI", 10, QFont::DemiBold);
-        f.setLetterSpacing(QFont::AbsoluteSpacing, 2);
-        l->setFont(f);
-        return l;
-        };
 
     QLabel* header = new QLabel("APPROVE TRANSITION WHEN WINDTUNNEL IS STABLE", approve_window);
     header->setObjectName("DialogHeader");

@@ -13,6 +13,8 @@ struct TelemetryData {
     int throttle = MIN_THROTTLE;
     double power = 0.0;
     double torque = 0.0;
+    double torque_raw1 = 0.0;
+    double torque_raw2 = 0.0;
 };
 
 struct ExperimentConfig {
@@ -53,28 +55,42 @@ struct ExperimentConfig {
 };
 
 struct CalibrationConfig {
-    // --- Current (Ρεύμα) ---
-    const float current_lsb_user_esp = 0.00003688f; // Εργοστασιακό default για αναφορά
-    float current_lsb_user_selected = 0.00003688f;  // Αυτό που επιλέγει ο χρήστης
+    // --- Current ---
+	static constexpr double current_lsb_user_esp = 0.00003688; // Default value for the current LSB used by the ESP32 ADC, in Amperes per bit
+    double current_lsb_user_selected = 0.00003688;
     double current_offset = 0.0;
-    bool manual_current_calibration = false;        // Διακόπτης ON/OFF για manual ρεύμα
+    bool manual_current_calibration = false;
 
-    // --- Thrust (Ώθηση) ---
-    float thrust_calibration_factor = 0.4485f;
-    float tare_newton_offset = 38468.909f;
-    float direction_sign = -1.0f;
-    double thrust_offset = 0.0;
-    bool manual_thrust_calibration = true;          // Διακόπτης ON/OFF για manual thrust
+    // --- Thrust (Load Cell: L2) ---
+    bool manual_thrust_calibration = true;
     bool auto_tare_thrust_at_begin = false;
-
-    // --- Torque (Ροπή) ---
-    float torque_calibration_factor = 1.0f;
-    float tare_torque_offset = 0.0f;
+    double thrust_calibration_factor = 0.4485;   // steps / gram
+    double tare_newton_offset = 38468.909;       // raw zero (L2)
+    double direction_sign = -1.0;
+    double thrust_offset = 0.0;
+    
+    // --- Torque (Load Cells: L1 & L3) ---
+    bool manual_torque_calibration = true;
+    double torque_calibration_factor = 1.0;      // steps / N·m
+    double tare_l1 = 0.0;                        // raw zero (L1)
+    double tare_l3 = 0.0;                        // raw zero (L3)
+    double geom_a_cm = 3.5;                      // Απόσταση κέντρου άξονα από L1/L3 (cm)
+    double geom_l_cm = 9.0;                      // Μήκος βραχίονα βαθμονόμησης (cm)
+    double mat_B1 = 0.0;          // Συντελεστής για (K*l1 + l3)
+    double mat_B2 = 0.0;          // Συντελεστής για l2 (raw thrust)
     double torque_offset = 0.0;
-    bool manual_torque_calibration = true;          // Διακόπτης ON/OFF για manual torque
+
+    double last_raw_l1 = 0.0;
+    double last_raw_thrust = 0.0; // L2
+    double last_raw_l3 = 0.0;
+
+    bool has_thrust_ref = false;
+    double ref_T_l1 = 0.0;
+    double ref_T_l2 = 0.0;
+    double ref_T_l3 = 0.0;
 
     // --- Physics ---
-    float gravity = 9.81f;
+    double gravity = 9.81;
 };
 
 struct ControllerConfig {
