@@ -1982,8 +1982,6 @@ void ThrustStandGUI::loadSettings() {
 
         if (line.startsWith("-") || line.trimmed().isEmpty()) continue;
 
-        // Κόβουμε τη γραμμή στο πρώτο ':' 
-        // (χρησιμοποιούμε indexOf αντί για split σε περίπτωση που πχ το MQTT URL έχει μέσα ':')
         int colonIndex = line.indexOf(":");
         if (colonIndex == -1) continue;
 
