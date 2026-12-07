@@ -55,6 +55,7 @@ struct ExperimentConfig {
 };
 
 struct CalibrationConfig {
+
     // --- Current ---
 	static constexpr double current_lsb_user_esp = 0.00003688; // Default value for the current LSB used by the ESP32 ADC, in Amperes per bit
     double current_lsb_user_selected = 0.00003688;
@@ -63,11 +64,46 @@ struct CalibrationConfig {
 
     // --- Thrust (Load Cell: L2) ---
     bool manual_thrust_calibration = true;
-    double thrust_calibration_factor = -199.693171;   // steps / gram
-    double tare_newton_offset = -479926.1;       // raw zero (L2)
+    double thrust_calibration_factor = -187.1386;   // steps / gram
+    double tare_newton_offset = -476535.9;       // raw zero (L2)
     double direction_sign = -1.0;
-    double thrust_offset = 0.0;
-    
+    bool enable_thrust_lut = false;
+    std::vector<std::pair<double, double>> thrust_lut = { // Look-Up Table -- gia ECC
+        { 0.0,    0.0 },
+        { 346.0,  338.0 },
+        { 582.0,  586.0 },
+        { 848.0,  859.0 },
+        { 1116.5, 1102.0 },
+        { 1371.5, 1358.0 },
+        { 1703.0, 1628.0 },
+        { 2269.0, 2244.0 },
+        { 2509.0, 2488.0 }
+    };
+
+    double applyThrustLut(double measured_g) const {
+        if (thrust_lut.size() < 2) return measured_g;
+
+        double sign = (measured_g < 0.0) ? -1.0 : 1.0;
+        double x = std::abs(measured_g);
+
+        if (x <= thrust_lut.front().first)
+            return sign * thrust_lut.front().second;
+
+        for (size_t i = 0; i + 1 < thrust_lut.size(); ++i) {
+            double x0 = thrust_lut[i].first, y0 = thrust_lut[i].second;
+            double x1 = thrust_lut[i + 1].first, y1 = thrust_lut[i + 1].second;
+            if (x <= x1) {
+                double t = (x - x0) / (x1 - x0);
+                return sign * (y0 + t * (y1 - y0));
+            }
+        }
+
+        const auto& p0 = thrust_lut[thrust_lut.size() - 2];
+        const auto& p1 = thrust_lut[thrust_lut.size() - 1];
+        double slope = (p1.second - p0.second) / (p1.first - p0.first);
+        return sign * (p1.second + slope * (x - p1.first));
+    }
+
     // --- Torque (Load Cells: L1 & L3) ---
     bool manual_torque_calibration = true;
     double tare_l1 = -225735.5;                        // raw zero (L1)
@@ -76,7 +112,7 @@ struct CalibrationConfig {
     double geom_l_cm = 10.0;                      // Μήκος βραχίονα βαθμονόμησης (cm)
     double mat_B1 = 0.00000171;          // Συντελεστής για (K*l1 + l3)
     double mat_B2 = -0.00000013;          // Συντελεστής για l2 (raw thrust)
-    double torque_offset = 0.0;
+    double torque_direction_sign = 1.0;
 
     double last_raw_l1 = 0.0;
     double last_raw_thrust = 0.0; // L2

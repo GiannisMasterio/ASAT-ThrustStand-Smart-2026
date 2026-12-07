@@ -237,8 +237,8 @@ class ADRCController : public Controller {
          double d_est1 = estimate2 + this->b0 * this->last_output - (this->beta1 * observer_error);
          double d_est2 = -(this->beta2 * observer_error);
 
-		 estimate1 = d_est1 * dt;
-		 estimate2 = d_est2 * dt;
+         estimate1 += d_est1 * dt; // ήταν '='
+         estimate2 += d_est2 * dt; // ήταν '='
 
          double u0 = this->wc * (setpoint - estimate1);
          double u = (u0 - estimate2) / this->b0; // Disturbance Rejection
@@ -266,6 +266,8 @@ class ADRCController : public Controller {
              else if (param.first == "Wc (Controller Bandwidth)") this->wc = param.second;
              else if (param.first == "Wo (Observer Bandwidth)") this->wo = param.second;
          }
+
+         update_observer_gains();
      }
 
      QVector<QPair<QString, double>> return_parameter_list() {

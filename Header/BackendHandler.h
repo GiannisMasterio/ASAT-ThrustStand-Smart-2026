@@ -6,11 +6,13 @@
 #include "AutoControl.h"
 #include "AudioHandler.h"
 #include <QSerialPort>
-#include "varstate.h"
+#include "VarState.h"
+#include <QRegularExpression>
 
 struct LogEntry {
-    double timeInSeconds;
-    double thrust, voltage, current, rpm, throttle, power, aoa, airspeed, torque;
+    double timeInSeconds = 0.0;
+    double thrust = 0.0, voltage = 0.0, current = 0.0, rpm = 0.0;
+    double throttle = 0.0, power = 0.0, aoa = 0.0, airspeed = 0.0, torque = 0.0;
     QString propName;
 };
 
@@ -64,11 +66,9 @@ public:
     void applySliderControlValue(int value);
 
     void startSamplingforTorque(const QString& samplingName,
-        std::function<void(std::array<double, 3>)> onComplete,
-        std::function<void(const QString&)> onError,
-        int totalSamples = 15,
-        int intervalMs = 100);
-
+        std::function<void(std::array<double, 3>)> onComplete, std::function<void(const QString&)> onError,
+        int totalSamples = 15, int intervalMs = 100);
+       
     void registerController(const QString& name, Controller* controller);
     void setActiveController(const QString& name);
 
@@ -107,7 +107,9 @@ public:
 
     int audio_click_sfx_volume = 70;
 
-    QString log_file_path = "ASAT ThrustStand Records.csv";
+    // QString log_file_path = "ASAT ThrustStand Records.csv"; -- Old System
+    QString log_directory = "Logs"; // -- New System,
+    QString getCurrentLogFilePath() const;
     QString save_file_path = "ASAT ThrustStandSmart Save.txt";
     QFile* log_file = nullptr;
     QFile* save_file = nullptr;
@@ -196,7 +198,6 @@ private:
     void changeExperimentStage(int new_experiment_stage);
    
     void initialize_stabilizing_thrust();
-
 signals:
     void publishMqtt(const QString& topic, const QString& payload);
     void modeChanged(const QString& newMode);

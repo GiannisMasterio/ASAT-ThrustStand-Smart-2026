@@ -104,16 +104,28 @@ void GraphContainer::addDataPoint(double time, double value) {
 }
 
 void GraphContainer::setFullData(const QVector<double>& xData, const QVector<double>& yData) {
-    if (!customPlot || xData.isEmpty()) return;
+    if (!customPlot) return;
+
+    if (xData.isEmpty() || yData.isEmpty()) {
+        if (customPlot->graphCount() > 0) {
+            customPlot->graph(0)->data()->clear();
+        }
+        if (valueLabel) {
+            valueLabel->setText("0.00 " + m_unit);
+        }
+        customPlot->replot();
+        return;
+    }
 
     customPlot->graph(0)->setData(xData, yData);
-
     customPlot->graph(0)->rescaleAxes();
 
     customPlot->xAxis->scaleRange(1.1, customPlot->xAxis->range().center());
     customPlot->yAxis->scaleRange(1.1, customPlot->yAxis->range().center());
 
-    valueLabel->setText(QString::number(yData.last(), 'f', 2) + " " + m_unit);
+    if (valueLabel) {
+        valueLabel->setText(QString::number(yData.last(), 'f', 2) + " " + m_unit);
+    }
 
     customPlot->replot();
 }

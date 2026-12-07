@@ -127,7 +127,7 @@ void BackendHandler::receiveTelemetry(const QString& data, QString source) {
 
 void BackendHandler::updateTelemetry(QMap<QString, double> value_keeper) {
 
-    tel.thrust = calibrate_thrust(value_keeper.value("Thrust", cal.last_raw_thrust)) + cal.thrust_offset;
+    tel.thrust = calibrate_thrust(value_keeper.value("Thrust", cal.last_raw_thrust));
     tel.rpm = value_keeper.value("RPM", tel.rpm);
     tel.current = calibrate_current(value_keeper.value("Current", tel.current)) + cal.current_offset;
     tel.voltage = value_keeper.value("Voltage", tel.voltage);
@@ -137,7 +137,7 @@ void BackendHandler::updateTelemetry(QMap<QString, double> value_keeper) {
     tel.torque_raw1 = value_keeper.value("Torque1", tel.torque_raw1);
     tel.torque_raw2 = value_keeper.value("Torque2", tel.torque_raw2);
 
-    tel.torque = calibrate_torque(tel.torque_raw1, tel.torque_raw2) + cal.torque_offset;
+    tel.torque = calibrate_torque(tel.torque_raw1, tel.torque_raw2);
     
 
     if (use_rpm_filter) {
@@ -182,6 +182,11 @@ double BackendHandler::calibrate_thrust(double raw_thrust) {
     double raw_net = raw_thrust - cal.tare_newton_offset;
 
     double grams = raw_net / cal.thrust_calibration_factor;
+
+    if (cal.enable_thrust_lut) {
+        grams = cal.applyThrustLut(grams);
+    }
+
     double newton = (grams / 1000.0) * cal.gravity;
 
     return newton * cal.direction_sign;
@@ -201,13 +206,12 @@ double BackendHandler::calibrate_torque(double raw_l1, double raw_l3) {
 
     double K = (cal.geom_l_cm - cal.geom_a_cm) / (cal.geom_l_cm + cal.geom_a_cm);
 
-    return cal.mat_B1 * (K * l1 + l3) + cal.mat_B2 * l2; // N·m
+    return cal.torque_direction_sign * (cal.mat_B1 * (K * l1 + l3) + cal.mat_B2 * l2);
 }
 
 void BackendHandler::startSamplingforTorque(
-    const QString& samplingName, std::function<void(std::array<double, 3>)> onComplete,
-    std::function<void(const QString&)> onError, int totalSamples,
-    int intervalMs)
+    const QString& samplingName, std::function<void(std::array<double, 3>)> onComplete, std::function<void(const QString&)> onError, int totalSamples, int intervalMs)
+   
 {
     if (is_sampling) {
         if (onError) onError("A sampling operation is already in progress.");
@@ -264,15 +268,37 @@ void BackendHandler::startSamplingforTorque(
 }
 
 // LOGGING FUNCTIONS
+QString BackendHandler::getCurrentLogFilePath() const {
+    QString dirPath = log_directory;
+    if (dirPath.isEmpty() || !QFileInfo(dirPath).isAbsolute()) {
+        dirPath = QCoreApplication::applicationDirPath() + QDir::separator() +
+            (dirPath.isEmpty() ? "Logs" : dirPath);
+    }
+
+    QDir dir(dirPath);
+    if (!dir.exists()) {
+        dir.mkpath(".");
+    }
+
+    // Καθαρισμός ονόματος προπέλας από χαρακτήρες που απαγορεύονται σε filenames
+    QString propName = cfg.propeller_name.trimmed();
+    if (propName.isEmpty()) {
+        propName = "Unknown_Propeller";
+    }
+    propName.replace(QRegularExpression(R"([\\/:*?"<>|])"), "_");
+
+    return dir.filePath(propName + ".csv");
+}
 
 void BackendHandler::logToFile(bool status) {
     if (!status || !write_logs) return;
 
-    QFile file(log_file_path);
+    QString currentPath = getCurrentLogFilePath();
+    QFile file(currentPath);
     bool write_header = (!file.exists() || file.size() == 0);
 
     if (!file.open(QIODevice::Append | QIODevice::Text)) {
-        qWarning() << "Error opening log file:" << file.errorString();
+        qWarning() << "Error opening log file:" << currentPath << file.errorString();
         return;
     }
 
@@ -280,17 +306,17 @@ void BackendHandler::logToFile(bool status) {
     double throttle_pct = getThrottlePercentage(tel.throttle);
 
     QVector<QPair<QString, QString>> log_columns = {
-        { "Timestamp",                 timestamp },
-        { "Thrust (N)",                QString::number(tel.thrust, 'f', 2) },
-        { "Torque (N*m)",              QString::number(tel.torque, 'f', 3) },
-        { "Voltage (V)",               QString::number(tel.voltage, 'f', 2) },
-        { "Current (A)",               QString::number(tel.current, 'f', 2) },
-        { "RPM",                       QString::number(tel.rpm, 'f', 0) },
-        { "Throttle (%)",              QString::number(throttle_pct, 'f', 2) },
-        { "Power (W)",                 QString::number(tel.power, 'f', 2) },
-        { "Propeller Name",            cfg.propeller_name },
-        { "AOA (deg)",                 QString::number(cfg.angle_of_attack, 'f', 2) },
-        { "Airspeed (m/sec)",          QString::number(cfg.airspeed, 'f', 2) }
+        { "Timestamp",        timestamp },
+        { "Thrust (N)",       QString::number(tel.thrust, 'f', 2) },
+        { "Torque (N*m)",     QString::number(tel.torque, 'f', 3) },
+        { "Voltage (V)",      QString::number(tel.voltage, 'f', 2) },
+        { "Current (A)",      QString::number(tel.current, 'f', 2) },
+        { "RPM",              QString::number(tel.rpm, 'f', 0) },
+        { "Throttle (%)",     QString::number(throttle_pct, 'f', 2) },
+        { "Power (W)",        QString::number(tel.power, 'f', 2) },
+        { "Propeller Name",   cfg.propeller_name },
+        { "AOA (deg)",        QString::number(cfg.angle_of_attack, 'f', 2) },
+        { "Airspeed (m/sec)", QString::number(cfg.airspeed, 'f', 2) }
     };
 
     QStringList headers;
@@ -313,54 +339,34 @@ void BackendHandler::logToFile(bool status) {
 }
 
 void BackendHandler::initLogFile() {
-    QString fullPath = log_file_path;
-
-    if (!QFileInfo(fullPath).isAbsolute() || fullPath.isEmpty()) {
-        fullPath = QCoreApplication::applicationDirPath() + QDir::separator() + log_file_path;
-    }
-
-    QFile file(fullPath);
-
-    if (!file.exists()) {
-        if (file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-            file.close();
-            qDebug() << "Created initial empty log file:" << fullPath;
-        }
-    }
-
-    log_file_path = fullPath;
+    // Εξασφαλίζει ότι υπάρχει ο φάκελος Logs χωρίς να φτιάχνει άδεια CSV πριν ξεκινήσει το logging
+    QString dirPath = QFileInfo(getCurrentLogFilePath()).absolutePath();
+    log_directory = dirPath;
+    qDebug() << "Log directory initialized:" << log_directory;
 }
 
 void BackendHandler::chooseLogLocation() {
-    QString initialDir = QFileInfo(log_file_path).path();
-    QString newFilePath = QFileDialog::getSaveFileName(
+    // Ο χρήστης διαλέγει ΦΑΚΕΛΟ (όχι όνομα αρχείου, αφού το όνομα βγαίνει από την προπέλα)
+    QString initialDir = QFileInfo(getCurrentLogFilePath()).absolutePath();
+    QString newDir = QFileDialog::getExistingDirectory(
         nullptr,
-        "Select Log File Location",
+        "Select Logs Folder",
         initialDir,
-        "CSV Log (*.csv);;Text Log (*.txt);;All files (*.*)"
+        QFileDialog::ShowDirsOnly | QFileDialog::DontResolveSymlinks
     );
 
-    if (!newFilePath.isEmpty()) {
-        if (!newFilePath.endsWith(".csv", Qt::CaseInsensitive) && !newFilePath.endsWith(".txt", Qt::CaseInsensitive)) {
-            newFilePath += ".csv";
-        }
-
-        log_file_path = newFilePath;
-        initLogFile();
-        qDebug() << "New log file location set to:" << log_file_path;
+    if (!newDir.isEmpty()) {
+        log_directory = newDir;
+        qDebug() << "New log directory set to:" << log_directory;
     }
 }
 
 void BackendHandler::openLogFile() {
-    QString fullFilePath = log_file_path;
-
-    if (!QFileInfo(fullFilePath).isAbsolute() || fullFilePath.isEmpty()) {
-        fullFilePath = QCoreApplication::applicationDirPath() + QDir::separator() + "ASAT ThrustStand Records.csv";
-    }
+    QString fullFilePath = getCurrentLogFilePath();
 
     if (!QFile::exists(fullFilePath)) {
-		initLogFile(); // Δημιουργία του αρχείου αν δεν υπάρχει
-        openLogFile();
+        QMessageBox::information(nullptr, "No Log Yet",
+            QString("Δεν υπάρχει ακόμα log για την προπέλα:\n%1").arg(cfg.propeller_name));
         return;
     }
 
@@ -641,6 +647,11 @@ void BackendHandler::initialize_stabilizing_thrust() {
 }
 
 void BackendHandler::executeEmergencyStop() {
+    experiment_running = false;                    
+	if (basic_auto_timer) basic_auto_timer->stop(); // σε περιπτωση που το πείραμα τρέχει σε auto mode, σταματάμε τον timer
+    if (auto_mode_timer) auto_mode_timer->stop();
+    publishThrottle(cfg.min_throttle);             
+    if (active_controller) active_controller->reset(); 
     this->resetExperiment();
 }
 

@@ -97,6 +97,8 @@ void ThrustStandGUI::createMainScene() {
         statusIconButton = nullptr;
         saveIconButton = nullptr;
         loggingIconButton = nullptr;
+        stopMotorIconButton = nullptr;        
+        controllerTuningIconButton = nullptr;
         delete centralWidget();
     }
 
@@ -246,6 +248,7 @@ void ThrustStandGUI::changeScene() {
         instantrpmGUI = nullptr;
         instantthrottleGUI = nullptr;
         instantpowerGUI = nullptr;
+        batteryWidget = nullptr;
     }
     else if (current_scene == "GRAPH") {
         current_scene = "MAIN";
@@ -660,7 +663,7 @@ void ThrustStandGUI::calibrate_parameters_window() {
     QWidget* cal_window = new QWidget(nullptr, Qt::Window);
     cal_window->setObjectName("ModernDialog");
     cal_window->setWindowTitle("Sensor Calibration");
-    cal_window->setMinimumSize(640, 980);
+    cal_window->setMinimumSize(640, 1010);
     cal_window->setWindowModality(Qt::ApplicationModal);
     cal_window->setAttribute(Qt::WA_DeleteOnClose);
     cal_window->setAttribute(Qt::WA_StyledBackground, true);
@@ -759,6 +762,11 @@ void ThrustStandGUI::calibrate_parameters_window() {
     checkManualThrust->setChecked(cal.manual_thrust_calibration);
     checkManualThrust->setCursor(Qt::PointingHandCursor);
     mainLayout->addWidget(checkManualThrust);
+
+    QCheckBox* checkThrustLut = new QCheckBox("Enable Post-Calibration Error Correction (LUT)", cal_window);
+    checkThrustLut->setChecked(cal.enable_thrust_lut);
+    checkThrustLut->setCursor(Qt::PointingHandCursor);
+    mainLayout->addWidget(checkThrustLut);
 
     mainLayout->addWidget(makeSectionLabel("THRUST TARE OFFSET AT 0g (L2 RAW)"));
     QHBoxLayout* thrustTareRow = new QHBoxLayout();
@@ -870,15 +878,22 @@ void ThrustStandGUI::calibrate_parameters_window() {
     mainLayout->addLayout(torqueCalRow);
 
     QHBoxLayout* torqueMatLabels = new QHBoxLayout();
-    torqueMatLabels->addWidget(makeSectionLabel("TORQUE COEFF B1 (K·L1 + L3)"), 1);
-    torqueMatLabels->addWidget(makeSectionLabel("CROSS-TALK COEFF B2 (L2)"), 1);
+    torqueMatLabels->addWidget(makeSectionLabel("TORQUE COEFF B1 (K·L1 + L3)"), 2);
+    torqueMatLabels->addWidget(makeSectionLabel("CROSS-TALK COEFF B2 (L2)"), 2);
+    torqueMatLabels->addWidget(makeSectionLabel("DIRECTION"), 1);
     mainLayout->addLayout(torqueMatLabels);
 
     QHBoxLayout* torqueMatRow = new QHBoxLayout();
     QLineEdit* editB1 = makeNumberField(cal.mat_B1, 8);
     QLineEdit* editB2 = makeNumberField(cal.mat_B2, 8);
-    torqueMatRow->addWidget(editB1, 1);
-    torqueMatRow->addWidget(editB2, 1);
+    QComboBox* comboTorqueDirection = new QComboBox(cal_window);
+    comboTorqueDirection->setMinimumHeight(34);
+    comboTorqueDirection->addItem("Standard (1.0)", 1.0);
+    comboTorqueDirection->addItem("Inverted (-1.0)", -1.0);
+    comboTorqueDirection->setCurrentIndex((cal.torque_direction_sign > 0) ? 0 : 1);
+    torqueMatRow->addWidget(editB1, 2);
+    torqueMatRow->addWidget(editB2, 2);
+    torqueMatRow->addWidget(comboTorqueDirection, 1);
     mainLayout->addLayout(torqueMatRow);
 
     mainLayout->addSpacing(6);
@@ -915,7 +930,6 @@ void ThrustStandGUI::calibrate_parameters_window() {
     QLabel* lblLiveThrust = makeLiveVal("#50fa7b");
     QLabel* lblLiveTorque = makeLiveVal("#ffb86c");
 
-    // Γραμμή 0: Raw τιμές από το Serial
     liveGrid->addWidget(makeLiveKey("RAW L1:"), 0, 0);
     liveGrid->addWidget(lblLiveL1, 0, 1);
     liveGrid->addWidget(makeLiveKey("RAW L2:"), 0, 2);
@@ -923,7 +937,6 @@ void ThrustStandGUI::calibrate_parameters_window() {
     liveGrid->addWidget(makeLiveKey("RAW L3:"), 0, 4);
     liveGrid->addWidget(lblLiveL3, 0, 5);
 
-    // Γραμμή 1: Calibrated τιμές (live preview από τα τρέχοντα πεδία)
     liveGrid->addWidget(makeLiveKey("THRUST:"), 1, 0);
     liveGrid->addWidget(lblLiveThrust, 1, 1, 1, 2);
     liveGrid->addWidget(makeLiveKey("TORQUE:"), 1, 3);
@@ -940,15 +953,13 @@ void ThrustStandGUI::calibrate_parameters_window() {
     btnConfirm->setCursor(Qt::PointingHandCursor);
     mainLayout->addWidget(btnConfirm);
 
-    // LIVE MONITOR TIMER (10 Hz - σταματάει αυτόματα με το κλείσιμο του dialog)
-
+    // LIVE MONITOR TIMER (10 Hz)
     QTimer* liveTimer = new QTimer(cal_window);
     connect(liveTimer, &QTimer::timeout, cal_window,
         [&cal, lblLiveL1, lblLiveL2, lblLiveL3, lblLiveThrust, lblLiveTorque,
-        editTareNewtonOffset, editThrustCalibrationFactor, comboDirection,
-        editGeomA, editGeomL, editTareL1, editTareL3, editB1, editB2]() {
+        checkThrustLut, editTareNewtonOffset, editThrustCalibrationFactor, comboDirection,
+        editGeomA, editGeomL, editTareL1, editTareL3, editB1, editB2, comboTorqueDirection]() {
 
-            // Raw τιμές από το backend
             double rL1 = cal.last_raw_l1;
             double rL2 = cal.last_raw_thrust;
             double rL3 = cal.last_raw_l3;
@@ -957,7 +968,7 @@ void ThrustStandGUI::calibrate_parameters_window() {
             lblLiveL2->setText(QString::number(rL2, 'f', 1));
             lblLiveL3->setText(QString::number(rL3, 'f', 1));
 
-            // Calibrated Thrust (N) με τα τρέχοντα πεδία του παραθύρου
+            // Calibrated Thrust (N) + προαιρετικό LUT
             double tareL2 = editTareNewtonOffset->text().toDouble();
             double factor = editThrustCalibrationFactor->text().toDouble();
             double dir = comboDirection->currentData().toDouble();
@@ -965,26 +976,31 @@ void ThrustStandGUI::calibrate_parameters_window() {
 
             double thrustN = 0.0;
             if (std::abs(factor) > 1e-9) {
-                thrustN = (dL2 / factor) * (cal.gravity / 1000.0) * dir;
+                double grams = (dL2 / factor) * dir;
+                if (checkThrustLut->isChecked()) {
+                    grams = cal.applyThrustLut(grams);
+                }
+                thrustN = grams * (cal.gravity / 1000.0);
             }
             lblLiveThrust->setText(QString("%1 N").arg(thrustN, 0, 'f', 3));
 
+            // Calibrated Torque (N·m) + direction sign
             double a = editGeomA->text().toDouble();
             double l = editGeomL->text().toDouble();
             double K = (l > a && (l + a) != 0.0) ? ((l - a) / (l + a)) : 0.0;
             double B1 = editB1->text().toDouble();
             double B2 = editB2->text().toDouble();
+            double torqueDir = comboTorqueDirection->currentData().toDouble();
 
             double dL1 = rL1 - editTareL1->text().toDouble();
             double dL3 = rL3 - editTareL3->text().toDouble();
-            double torqueNm = B1 * (K * dL1 + dL3) + B2 * dL2;
+            double torqueNm = (B1 * (K * dL1 + dL3) + B2 * dL2) * torqueDir;
 
             lblLiveTorque->setText(QString("%1 N·m").arg(torqueNm, 0, 'f', 4));
         });
     liveTimer->start(100);
 
-    // CALLBACKS & SAMPLING (Ανεξάρτητα Tare για Thrust & Torque)
-
+    // CALLBACKS & SAMPLING
     auto tareT = std::make_shared<std::array<double, 3>>(
         std::array<double, 3>{cal.tare_l1, cal.tare_newton_offset, cal.tare_l3});
     auto tareQ = std::make_shared<std::array<double, 3>>(
@@ -1041,7 +1057,6 @@ void ThrustStandGUI::calibrate_parameters_window() {
                 return;
             }
 
-            // Αν ο χρήστης άλλαξε χειροκίνητα το L2 tare, το σεβόμαστε
             double t1 = (*tareT)[0];
             double t2 = editTareNewtonOffset->text().toDouble();
             double t3 = (*tareT)[2];
@@ -1061,7 +1076,6 @@ void ThrustStandGUI::calibrate_parameters_window() {
                     editThrustCalibrationFactor->setText(QString::number(factor, 'f', 6));
                     checkManualThrust->setChecked(true);
 
-                    // Αποθήκευση καθαρών διαφορών (ΔL1, ΔL2, ΔL3) για το Torque cross-talk
                     cal.ref_T_l1 = l1;
                     cal.ref_T_l2 = l2;
                     cal.ref_T_l3 = l3;
@@ -1144,9 +1158,9 @@ void ThrustStandGUI::calibrate_parameters_window() {
     // --- APPLY ---
     connect(btnConfirm, &QPushButton::clicked, this, [this, &cal,
         checkManualCurrent, editLsbSelected,
-        checkManualThrust, editThrustCalibrationFactor, comboDirection,
+        checkManualThrust, checkThrustLut, editThrustCalibrationFactor, comboDirection,
         editTareL1, editTareNewtonOffset, editTareL3,
-        checkManualTorque, editGeomA, editGeomL, editB1, editB2,
+        checkManualTorque, editGeomA, editGeomL, editB1, editB2, comboTorqueDirection,
         cal_window]() {
 
             double next_geom_a = editGeomA->text().toDouble();
@@ -1160,6 +1174,7 @@ void ThrustStandGUI::calibrate_parameters_window() {
             double next_lsb = editLsbSelected->text().toDouble();
 
             bool   next_manual_thrust = checkManualThrust->isChecked();
+            bool   next_thrust_lut = checkThrustLut->isChecked();
             double next_thrust_factor = editThrustCalibrationFactor->text().toDouble();
             double next_direction = comboDirection->currentData().toDouble();
 
@@ -1170,10 +1185,12 @@ void ThrustStandGUI::calibrate_parameters_window() {
             bool   next_manual_torque = checkManualTorque->isChecked();
             double next_B1 = editB1->text().toDouble();
             double next_B2 = editB2->text().toDouble();
+            double next_torque_direction = comboTorqueDirection->currentData().toDouble();
 
             bool changed = (cal.manual_current_calibration != next_manual_current ||
                 cal.current_lsb_user_selected != next_lsb ||
                 cal.manual_thrust_calibration != next_manual_thrust ||
+                cal.enable_thrust_lut != next_thrust_lut ||
                 (cal.thrust_calibration_factor != next_thrust_factor && next_thrust_factor != 0) ||
                 cal.direction_sign != next_direction ||
                 cal.tare_l1 != next_tare_l1 ||
@@ -1183,11 +1200,13 @@ void ThrustStandGUI::calibrate_parameters_window() {
                 cal.geom_a_cm != next_geom_a ||
                 cal.geom_l_cm != next_geom_l ||
                 cal.mat_B1 != next_B1 ||
-                cal.mat_B2 != next_B2);
+                cal.mat_B2 != next_B2 ||
+                cal.torque_direction_sign != next_torque_direction);
 
             cal.manual_current_calibration = next_manual_current;
             cal.current_lsb_user_selected = next_lsb;
             cal.manual_thrust_calibration = next_manual_thrust;
+            cal.enable_thrust_lut = next_thrust_lut;
             if (next_thrust_factor != 0) cal.thrust_calibration_factor = next_thrust_factor;
             cal.direction_sign = next_direction;
             cal.tare_l1 = next_tare_l1;
@@ -1198,6 +1217,7 @@ void ThrustStandGUI::calibrate_parameters_window() {
             cal.geom_l_cm = next_geom_l;
             cal.mat_B1 = next_B1;
             cal.mat_B2 = next_B2;
+            cal.torque_direction_sign = next_torque_direction;
 
             if (changed) {
                 this->saveSettings();
@@ -1639,17 +1659,15 @@ void ThrustStandGUI::setupSettingsFields() {
         {"Wait After Thrust (ms):", "", "", true, &cfg.record_data_wait_time_ms, SettingsElements::Int},
         {"Current Limit (A):", "", "", true, &cfg.current_limit, SettingsElements::Double},
 
-        // ==========================================
         // --- CALIBRATION (NEW FIELDS FOR SAVING)---
-        // ==========================================
-        { "Thrust Offset (N):", "", "", true, &cal.thrust_offset, SettingsElements::Double },
         { "Current Offset (A):", "", "", true, &cal.current_offset, SettingsElements::Double },
 
         // Manual Bools
         { "Manual Current Calibration:", "", "", false, &cal.manual_current_calibration, SettingsElements::Bool },
         { "Manual Thrust Calibration:", "", "", false, &cal.manual_thrust_calibration, SettingsElements::Bool },
         { "Manual Torque Calibration:", "", "", false, &cal.manual_torque_calibration, SettingsElements::Bool },
-
+        { "Enable Thrust LUT:", "", "", false, &cal.enable_thrust_lut, SettingsElements::Bool },
+        { "Torque Direction Sign:", "", "", true, &cal.torque_direction_sign, SettingsElements::Double },
         // Tare & Factors
         { "Thrust Cal Factor:", "", "", true, &cal.thrust_calibration_factor, SettingsElements::Double },
         { "Thrust Tare (RAW):", "", "", true, &cal.tare_newton_offset, SettingsElements::Double },
@@ -1743,13 +1761,14 @@ void ThrustStandGUI::chooseSettings() {
             field.labeltext == "Thrust Tare (RAW):" ||
             field.labeltext == "Direction Sign:" ||
             field.labeltext == "Current LSB Selected:" ||
-            // --- Πρόσθεσε αυτά τα 6 ---
             field.labeltext == "Torque Tare L1 (RAW):" ||
             field.labeltext == "Torque Tare L3 (RAW):" ||
             field.labeltext == "Torque Geom Offset a (cm):" ||
             field.labeltext == "Torque Geom Arm l (cm):" ||
             field.labeltext == "Torque Coeff B1:" ||
-            field.labeltext == "Torque Coeff B2:")
+            field.labeltext == "Torque Coeff B2:" ||
+            field.labeltext == "Enable Thrust LUT:" ||
+            field.labeltext == "Torque Direction Sign:")
         {
             continue;
         }
@@ -1880,7 +1899,6 @@ void ThrustStandGUI::chooseSettings() {
             return;
         }
 
-        double old_thrust_offset = backend_handler->cal.thrust_offset;
         double old_current_offset = backend_handler->cal.current_offset;
         QString old_rx_topic = backend_handler->mqttcfg.mqtt_receive_topic;
         QString old_tx_topic = backend_handler->mqttcfg.mqtt_send_topic;
@@ -1965,13 +1983,6 @@ void ThrustStandGUI::chooseSettings() {
 
         auto& tel = backend_handler->tel;
         auto& cal = backend_handler->cal;
-
-        if (cal.thrust_offset != old_thrust_offset) {
-            tel.thrust = (tel.thrust - old_thrust_offset) + cal.thrust_offset;
-            if (!backend_handler->process_begin && instantthrustGUI) {
-                instantthrustGUI->updateData(tel.thrust);
-            }
-        }
 
         if (cal.current_offset != old_current_offset) {
             tel.current = (tel.current - old_current_offset) + cal.current_offset;
@@ -2144,9 +2155,6 @@ void ThrustStandGUI::setupExperimentFields() {
         { "Thrust Stabilizing WaitTime (ms):", "", "", true, &cfg.thrust_stab_wait_time_ms, SettingsElements::Int },
         { "Transition Delay Time (ms):", "", "", true, &cfg.transition_delay_ms, SettingsElements::Int },
         { "Wait After Thrust (ms):", "", "", true, &cfg.record_data_wait_time_ms, SettingsElements::Int },
-
-        // --- Calibration ---
-        { "Thrust Offset (N):", "", "", true, &cal.thrust_offset, SettingsElements::Double },
 
         // --- Experiment Bounds ---
         { "Experiment is Static", "", "", false, &cfg.experiment_is_static, SettingsElements::Bool },
@@ -2330,8 +2338,6 @@ void ThrustStandGUI::customizeExperiment() {
             return entry ? entry->text().trimmed() : "";
             };
 
-        double old_thrust_offset = cal.thrust_offset; // this has to be saved manually
-
         for (auto& field : experiment_fields) {
             
 
@@ -2369,14 +2375,6 @@ void ThrustStandGUI::customizeExperiment() {
             cfg.propeller_list.append(cfg.propeller_name);
         }
 
-		if (old_thrust_offset != cal.thrust_offset) { // if the thrust offset has changed, we need to adjust the current thrust value accordingly
-
-            tel.thrust += cal.thrust_offset - old_thrust_offset;
-
-            if (!backend_handler->process_begin && instantthrustGUI) {
-                instantthrustGUI->updateData(tel.thrust);
-            }
-        }
 
         backend_handler->playAudio(backend_handler->audio_click_sfx_volume, "MainClick");
         qDebug() << "New Experiment Begins";
