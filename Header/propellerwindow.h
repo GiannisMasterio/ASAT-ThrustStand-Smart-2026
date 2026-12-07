@@ -7,6 +7,7 @@
 #include <QComboBox>
 #include <QPushButton>
 #include <QLabel>
+#include <QMap>
 #include "backendhandler.h"
 #include "graphcontainer.h"
 
@@ -18,8 +19,9 @@ struct PropellerData {
     int throttle = 0.0;
     double power = 0.0;
     double torque = 0.0;
-    double efficiency;
-    double advance_ratio;
+    double airspeed = 0.0;      
+    double efficiency = 0.0;    
+    double advance_ratio = 0.0;
 };
 
 
@@ -41,6 +43,7 @@ private:
 
     // UI Elements
     QComboBox* propellerBox;
+    QComboBox* modeBox; // Static (0 m/s) ή συγκεκριμένα RPM (π.χ. 5000 RPM)
 
     struct GraphGroup {
         QComboBox* x_sel;
@@ -51,13 +54,21 @@ private:
 
     // Data buffers
     QVector<PropellerData> currentMeanData;
-    QVector<PropellerData> apcReferenceData;
+    QMap<int, QVector<PropellerData>> apcByRpm;
 
     // Helper functions
     void setupUI();
-    QVector<PropellerData> calculateMeanValues(const QVector<LogEntry>& rawEntries, double rpm_tolerance = 50.0);
-    QVector<PropellerData> parseApcReferenceData(const QString& filepath);
+    void updateModeOptions();
+    double extractPropDiameterMeters(const QString& propName) const;
+    QVector<PropellerData> calculateMeanValues(const QVector<LogEntry>& rawEntries,
+        double rpm_bin_step = 200.0,
+        double vel_bin_step = 0.0,
+        int min_samples = 5);
+    QMap<int, QVector<PropellerData>> parseApcReferenceData(const QString& filepath);
     void refreshPlots();
+
+    void autoLoadApcForPropeller(const QString& propName);
+    QMap<int, QVector<PropellerData>> parseApcCsv(const QString& filepath);
 };
 
 #endif // PROPELLERWINDOW_H

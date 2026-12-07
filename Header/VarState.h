@@ -19,13 +19,13 @@ struct TelemetryData {
 
 struct ExperimentConfig {
     QVector<QString> propeller_list = {
-        "12x6","12x10","13x7","10x6","12x7","13x8","10x6","10x6E","10x7", "12x7",
-        "13x6.5","13x8e", "1 x 16x12E","2 x 16x14","1 x 15x13.5","1 x 15x11",
-        "1 x 15x12","2 x 14x14E","2 x 14x14N","2 x 14x14","1 x 14x12","2 x 14x13N",
-        "2 x 14x13","2 x 14x13.5","2 x 13x11","1 x 13x13","1 x 13x10E","12x8e","13x11","11x10e"
+    "10x8 APC (-)", "10x10 APC (-)", "10x12 APC (-)", "11x8 APC (+)", "11x10 APC (+)", "11x12 APC (-)", "12x8 APC (+)",
+    "12x10 APC + Carbon", "12x12 APC (+)", "13x6 APC (-) + Carbon", "13x6.5 APC (+)", "13x8 APC (+) + Carbon (-)",
+    "13x10 APC (+) Pusher", "14x8 APC (-) + Carbon", "14x10 APC (+) Pusher", "15x8 APC (-)"
     };
+
     QStringList aoa_list = { "0", "5", "6", "8", "10", "15" };
-    QString propeller_name = "12x6";
+    QString propeller_name = "10x8 APC (-)";
     double angle_of_attack = DEFAULT_AOA;
     double airspeed = DEFAULT_AIRSPEED;
 
@@ -63,31 +63,29 @@ struct CalibrationConfig {
 
     // --- Thrust (Load Cell: L2) ---
     bool manual_thrust_calibration = true;
-    bool auto_tare_thrust_at_begin = false;
-    double thrust_calibration_factor = 0.4485;   // steps / gram
-    double tare_newton_offset = 38468.909;       // raw zero (L2)
+    double thrust_calibration_factor = -199.693171;   // steps / gram
+    double tare_newton_offset = -479926.1;       // raw zero (L2)
     double direction_sign = -1.0;
     double thrust_offset = 0.0;
     
     // --- Torque (Load Cells: L1 & L3) ---
     bool manual_torque_calibration = true;
-    double torque_calibration_factor = 1.0;      // steps / N·m
-    double tare_l1 = 0.0;                        // raw zero (L1)
-    double tare_l3 = 0.0;                        // raw zero (L3)
-    double geom_a_cm = 3.5;                      // Απόσταση κέντρου άξονα από L1/L3 (cm)
-    double geom_l_cm = 9.0;                      // Μήκος βραχίονα βαθμονόμησης (cm)
-    double mat_B1 = 0.0;          // Συντελεστής για (K*l1 + l3)
-    double mat_B2 = 0.0;          // Συντελεστής για l2 (raw thrust)
+    double tare_l1 = -225735.5;                        // raw zero (L1)
+    double tare_l3 = -175569.7;                        // raw zero (L3)
+    double geom_a_cm = 2;                      // Απόσταση κέντρου άξονα από L1/L3 (cm)
+    double geom_l_cm = 10.0;                      // Μήκος βραχίονα βαθμονόμησης (cm)
+    double mat_B1 = 0.00000171;          // Συντελεστής για (K*l1 + l3)
+    double mat_B2 = -0.00000013;          // Συντελεστής για l2 (raw thrust)
     double torque_offset = 0.0;
 
     double last_raw_l1 = 0.0;
     double last_raw_thrust = 0.0; // L2
     double last_raw_l3 = 0.0;
 
-    bool has_thrust_ref = false;
+    bool has_thrust_ref = true;
     double ref_T_l1 = 0.0;
-    double ref_T_l2 = 0.0;
-    double ref_T_l3 = 0.0;
+    double ref_T_l2 = -199693.2;
+    double ref_T_l3 = -15181.4;
 
     // --- Physics ---
     double gravity = 9.81;

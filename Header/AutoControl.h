@@ -1,5 +1,6 @@
 #pragma once
 #include "VarState.h"
+#include <algorithm>
 
 class Controller {
 public:
@@ -96,7 +97,7 @@ class PidController : public Controller {
 
         i_term = anti_windup_filter(i_term, dt, error, p_term + i_term + d_term);
   
-        int new_output = p_term + i_term + d_term;
+        int new_output = std::clamp(static_cast<int>(p_term + i_term + d_term), min_real_limit, max_real_limit);
         
         this->prev_error = error;
 

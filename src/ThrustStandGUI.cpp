@@ -660,7 +660,7 @@ void ThrustStandGUI::calibrate_parameters_window() {
     QWidget* cal_window = new QWidget(nullptr, Qt::Window);
     cal_window->setObjectName("ModernDialog");
     cal_window->setWindowTitle("Sensor Calibration");
-    cal_window->setMinimumSize(620, 960);
+    cal_window->setMinimumSize(640, 980);
     cal_window->setWindowModality(Qt::ApplicationModal);
     cal_window->setAttribute(Qt::WA_DeleteOnClose);
     cal_window->setAttribute(Qt::WA_StyledBackground, true);
@@ -668,10 +668,9 @@ void ThrustStandGUI::calibrate_parameters_window() {
     cal_window->setStyleSheet(DIALOG_STYLE);
 
     QVBoxLayout* mainLayout = new QVBoxLayout(cal_window);
-    mainLayout->setContentsMargins(32, 22, 32, 22);
-    mainLayout->setSpacing(6);
+    mainLayout->setContentsMargins(32, 16, 32, 16);
+    mainLayout->setSpacing(5);
 
-    // --- Helpers ---
     auto makeSectionLabel = [cal_window](const QString& text) {
         QLabel* l = new QLabel(text, cal_window);
         l->setObjectName("SectionLabel");
@@ -706,7 +705,7 @@ void ThrustStandGUI::calibrate_parameters_window() {
 
     auto makeNumberField = [cal_window](double value, int decimals) {
         QLineEdit* e = new QLineEdit(QString::number(value, 'f', decimals), cal_window);
-        e->setMinimumHeight(36);
+        e->setMinimumHeight(34);
         QDoubleValidator* v = new QDoubleValidator(-10000000.0, 10000000.0, 10, e);
         v->setNotation(QDoubleValidator::StandardNotation);
         v->setLocale(QLocale::c());
@@ -716,12 +715,12 @@ void ThrustStandGUI::calibrate_parameters_window() {
 
     auto makeActionBtn = [cal_window](const QString& text) {
         QPushButton* b = new QPushButton(text, cal_window);
-        b->setMinimumHeight(36);
+        b->setMinimumHeight(34);
         b->setCursor(Qt::PointingHandCursor);
         return b;
         };
 
-    // --- Επικεφαλίδα & Status ---
+    // --- Header & Status ---
     QLabel* header = new QLabel("SENSOR CALIBRATION (PC-SIDE)", cal_window);
     header->setObjectName("DialogHeader");
     QFont hf("Segoe UI", 14, QFont::DemiBold);
@@ -733,7 +732,7 @@ void ThrustStandGUI::calibrate_parameters_window() {
     QLabel* statusLabel = makeHint("Thrust: Tare (0g) → Calibrate  |  Torque: Mount arm l → Tare (0g) → Calibrate");
     statusLabel->setAlignment(Qt::AlignCenter);
     mainLayout->addWidget(statusLabel);
-    mainLayout->addSpacing(6);
+    mainLayout->addSpacing(4);
 
     // =========== CURRENT ===========
     mainLayout->addWidget(makeGroupTitle("CURRENT"));
@@ -749,9 +748,9 @@ void ThrustStandGUI::calibrate_parameters_window() {
     mainLayout->addWidget(makeHint(QString("ESP/Arduino default LSB: %1")
         .arg(cal.current_lsb_user_esp, 0, 'f', 8)));
 
-    mainLayout->addSpacing(6);
+    mainLayout->addSpacing(4);
     mainLayout->addWidget(makeDivider());
-    mainLayout->addSpacing(6);
+    mainLayout->addSpacing(4);
 
     // =========== THRUST (ΑΝΕΞΑΡΤΗΤΟ - L2) ===========
     mainLayout->addWidget(makeGroupTitle("THRUST (INDEPENDENT - L2)"));
@@ -786,7 +785,7 @@ void ThrustStandGUI::calibrate_parameters_window() {
     QHBoxLayout* thrustFactorDirRow = new QHBoxLayout();
     QLineEdit* editThrustCalibrationFactor = makeNumberField(cal.thrust_calibration_factor, 6);
     QComboBox* comboDirection = new QComboBox(cal_window);
-    comboDirection->setMinimumHeight(36);
+    comboDirection->setMinimumHeight(34);
     comboDirection->addItem("Standard (1.0)", 1.0);
     comboDirection->addItem("Inverted (-1.0)", -1.0);
     comboDirection->setCurrentIndex((cal.direction_sign > 0) ? 0 : 1);
@@ -794,9 +793,9 @@ void ThrustStandGUI::calibrate_parameters_window() {
     thrustFactorDirRow->addWidget(comboDirection, 1);
     mainLayout->addLayout(thrustFactorDirRow);
 
-    mainLayout->addSpacing(6);
+    mainLayout->addSpacing(4);
     mainLayout->addWidget(makeDivider());
-    mainLayout->addSpacing(6);
+    mainLayout->addSpacing(4);
 
     // =========== TEST BENCH GEOMETRY ===========
     mainLayout->addWidget(makeGroupTitle("TEST BENCH GEOMETRY"));
@@ -814,7 +813,7 @@ void ThrustStandGUI::calibrate_parameters_window() {
     QLabel* labelK = new QLabel(cal_window);
     labelK->setObjectName("HintLabel");
     labelK->setAlignment(Qt::AlignCenter);
-    labelK->setMinimumHeight(36);
+    labelK->setMinimumHeight(34);
 
     geomRow->addWidget(editGeomA, 1);
     geomRow->addWidget(editGeomL, 1);
@@ -839,9 +838,9 @@ void ThrustStandGUI::calibrate_parameters_window() {
     connect(editGeomA, &QLineEdit::textChanged, cal_window, updateKLabel);
     connect(editGeomL, &QLineEdit::textChanged, cal_window, updateKLabel);
 
-    mainLayout->addSpacing(6);
+    mainLayout->addSpacing(4);
     mainLayout->addWidget(makeDivider());
-    mainLayout->addSpacing(6);
+    mainLayout->addSpacing(4);
 
     // =========== TORQUE (L1, L3 + L2 CROSS-TALK) ===========
     mainLayout->addWidget(makeGroupTitle("TORQUE (L1, L3 + THRUST CROSS-TALK)"));
@@ -882,18 +881,110 @@ void ThrustStandGUI::calibrate_parameters_window() {
     torqueMatRow->addWidget(editB2, 1);
     mainLayout->addLayout(torqueMatRow);
 
+    mainLayout->addSpacing(6);
+    mainLayout->addWidget(makeDivider());
+    mainLayout->addSpacing(4);
+
+    // =========== LIVE SERIAL MONITOR (RAW + CALIBRATED) ===========
+    QFrame* liveFrame = new QFrame(cal_window);
+    liveFrame->setStyleSheet(
+        "QFrame { background-color: rgba(255, 255, 255, 12); "
+        "border: 1px solid rgba(255, 255, 255, 35); border-radius: 8px; }"
+        "QLabel { border: none; background: transparent; }"
+    );
+    QGridLayout* liveGrid = new QGridLayout(liveFrame);
+    liveGrid->setContentsMargins(12, 8, 12, 8);
+    liveGrid->setHorizontalSpacing(10);
+    liveGrid->setVerticalSpacing(4);
+
+    auto makeLiveKey = [liveFrame](const QString& text) {
+        QLabel* l = new QLabel(text, liveFrame);
+        l->setStyleSheet("color: #9aa0a6; font-size: 11px; font-weight: bold;");
+        return l;
+        };
+
+    auto makeLiveVal = [liveFrame](const QString& color) {
+        QLabel* l = new QLabel("--", liveFrame);
+        l->setStyleSheet(QString("color: %1; font-family: Consolas, monospace; font-size: 13px; font-weight: bold;").arg(color));
+        return l;
+        };
+
+    QLabel* lblLiveL1 = makeLiveVal("#e8eaed");
+    QLabel* lblLiveL2 = makeLiveVal("#e8eaed");
+    QLabel* lblLiveL3 = makeLiveVal("#e8eaed");
+    QLabel* lblLiveThrust = makeLiveVal("#50fa7b");
+    QLabel* lblLiveTorque = makeLiveVal("#ffb86c");
+
+    // Γραμμή 0: Raw τιμές από το Serial
+    liveGrid->addWidget(makeLiveKey("RAW L1:"), 0, 0);
+    liveGrid->addWidget(lblLiveL1, 0, 1);
+    liveGrid->addWidget(makeLiveKey("RAW L2:"), 0, 2);
+    liveGrid->addWidget(lblLiveL2, 0, 3);
+    liveGrid->addWidget(makeLiveKey("RAW L3:"), 0, 4);
+    liveGrid->addWidget(lblLiveL3, 0, 5);
+
+    // Γραμμή 1: Calibrated τιμές (live preview από τα τρέχοντα πεδία)
+    liveGrid->addWidget(makeLiveKey("THRUST:"), 1, 0);
+    liveGrid->addWidget(lblLiveThrust, 1, 1, 1, 2);
+    liveGrid->addWidget(makeLiveKey("TORQUE:"), 1, 3);
+    liveGrid->addWidget(lblLiveTorque, 1, 4, 1, 2);
+
+    mainLayout->addWidget(liveFrame);
+
     mainLayout->addStretch();
 
     // --- Apply ---
     QPushButton* btnConfirm = new QPushButton("Apply & Save Calibration", cal_window);
     btnConfirm->setObjectName("PrimaryButton");
-    btnConfirm->setFixedHeight(46);
+    btnConfirm->setFixedHeight(44);
     btnConfirm->setCursor(Qt::PointingHandCursor);
     mainLayout->addWidget(btnConfirm);
 
-    // =========================================================================
+    // LIVE MONITOR TIMER (10 Hz - σταματάει αυτόματα με το κλείσιμο του dialog)
+
+    QTimer* liveTimer = new QTimer(cal_window);
+    connect(liveTimer, &QTimer::timeout, cal_window,
+        [&cal, lblLiveL1, lblLiveL2, lblLiveL3, lblLiveThrust, lblLiveTorque,
+        editTareNewtonOffset, editThrustCalibrationFactor, comboDirection,
+        editGeomA, editGeomL, editTareL1, editTareL3, editB1, editB2]() {
+
+            // Raw τιμές από το backend
+            double rL1 = cal.last_raw_l1;
+            double rL2 = cal.last_raw_thrust;
+            double rL3 = cal.last_raw_l3;
+
+            lblLiveL1->setText(QString::number(rL1, 'f', 1));
+            lblLiveL2->setText(QString::number(rL2, 'f', 1));
+            lblLiveL3->setText(QString::number(rL3, 'f', 1));
+
+            // Calibrated Thrust (N) με τα τρέχοντα πεδία του παραθύρου
+            double tareL2 = editTareNewtonOffset->text().toDouble();
+            double factor = editThrustCalibrationFactor->text().toDouble();
+            double dir = comboDirection->currentData().toDouble();
+            double dL2 = rL2 - tareL2;
+
+            double thrustN = 0.0;
+            if (std::abs(factor) > 1e-9) {
+                thrustN = (dL2 / factor) * (cal.gravity / 1000.0) * dir;
+            }
+            lblLiveThrust->setText(QString("%1 N").arg(thrustN, 0, 'f', 3));
+
+            double a = editGeomA->text().toDouble();
+            double l = editGeomL->text().toDouble();
+            double K = (l > a && (l + a) != 0.0) ? ((l - a) / (l + a)) : 0.0;
+            double B1 = editB1->text().toDouble();
+            double B2 = editB2->text().toDouble();
+
+            double dL1 = rL1 - editTareL1->text().toDouble();
+            double dL3 = rL3 - editTareL3->text().toDouble();
+            double torqueNm = B1 * (K * dL1 + dL3) + B2 * dL2;
+
+            lblLiveTorque->setText(QString("%1 N·m").arg(torqueNm, 0, 'f', 4));
+        });
+    liveTimer->start(100);
+
     // CALLBACKS & SAMPLING (Ανεξάρτητα Tare για Thrust & Torque)
-    // =========================================================================
+
     auto tareT = std::make_shared<std::array<double, 3>>(
         std::array<double, 3>{cal.tare_l1, cal.tare_newton_offset, cal.tare_l3});
     auto tareQ = std::make_shared<std::array<double, 3>>(
@@ -2285,10 +2376,6 @@ void ThrustStandGUI::customizeExperiment() {
             if (!backend_handler->process_begin && instantthrustGUI) {
                 instantthrustGUI->updateData(tel.thrust);
             }
-        }
-
-        if (cal.auto_tare_thrust_at_begin && cfg.first_experiment) {
-            cal.thrust_offset = -1.0 * tel.thrust;
         }
 
         backend_handler->playAudio(backend_handler->audio_click_sfx_volume, "MainClick");
