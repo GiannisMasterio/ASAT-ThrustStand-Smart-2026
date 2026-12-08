@@ -94,6 +94,8 @@ private:
     QPushButton* secondIconButton = nullptr;
     QString second_icon_path = GRAPHICONPATH;
 
+    QPointer<QWidget> approve_window;
+
     QPushButton* thirdIconButton = nullptr;
     QString third_icon_path = EXPERIMENT_NOT_RUNNING_ICONPATH;
 

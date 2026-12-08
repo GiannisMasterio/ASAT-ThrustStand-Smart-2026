@@ -41,14 +41,61 @@ BackendHandler::BackendHandler(QObject* parent, QObject* defaultValue) :
     registerController("ADRC Controller", adrc_controller);
 
     active_controller = step_controller;
+
+    syncMeasurementsFromConfig(); // me ayto arxikopoiw ta Measurement Values
+
+    selected_measurement = &rpm_measurement;
+}
+
+BackendHandler::~BackendHandler() {
+    delete step_controller;
+    delete pid_controller;
+    delete adrc_controller;
 }
 
 void BackendHandler::set_function_mode(QString new_function_mode) {
     this->function_mode = new_function_mode;
+    if (new_function_mode != "Basic") {
+        if (basic_auto_timer) basic_auto_timer->stop();
+        if (mode != "MANUAL") {
+            mode = "MANUAL";
+            emit modeChanged(mode);
+        }
+    }
 }
 
 QString BackendHandler::get_function_mode() {
     return this->function_mode;
+}
+
+void BackendHandler::syncMeasurementsFromConfig() {
+    rpm_measurement = {
+    &tel.rpm,                                // value
+    static_cast<double>(cfg.rpm_step),       // setpoint_step
+    0.0,                                     // setpoint
+    static_cast<double>(cfg.max_rpm),        // max_value
+    static_cast<double>(cfg.rpm_clemency),   // interval_clemency
+    0.0,                                     // lower_interval_bound
+    0.0,                                   // upper_interval_bound
+    cfg.use_max_rpm_logic,                   // use_max_value_logic
+    false                                    // target_value_reached
+    };
+
+    current_measurement = {
+        &tel.current,                            // value
+        cfg.current_step,                                     // setpoint_step (15A ζητησανε τα αεροδυναμικα)
+        0.0,                                     // setpoint
+        cfg.max_current,                                    // max_value
+        cfg.current_clemency,                                     // interval_clemency (±0.2 A)
+        0.0,                                     // lower_interval_bound
+        0.0,                                   // upper_interval_bound
+        cfg.use_max_current_logic,                                    // use_max_value_logic -> το θελω true για το current για να τερματισω στα 30Α
+        false                                    // target_value_reached
+    };
+
+    selected_measurement = (cfg.experiment_target_mode == "Current")
+        ? &current_measurement
+        : &rpm_measurement;
 }
 
 // TELEMETRY FUNCTIONS
@@ -594,7 +641,7 @@ void BackendHandler::handleAutoMode() {
             active_controller->set_new_bounds(lower_bound, upper_bound);
             int new_throttle = active_controller->update(target_rpm, tel.rpm, tel.throttle, dt_sec);
             if (new_throttle >= cfg.min_throttle && new_throttle <= cfg.max_throttle) {
-                publishThrottle(new_throttle);
+                sendThrottle(new_throttle);
             }
    }
 }
@@ -603,7 +650,7 @@ void BackendHandler::applySliderControlValue(int value) {
     qDebug() << "Slider moved! Mode:" << mode << "Value:" << value << "Topic:" << mqttcfg.mqtt_send_topic;
     if (mode == "MANUAL") {
         slider_stored_value = static_cast<double>(value);
-        publishThrottle(value);
+        sendThrottle(value);
     }
     else if (mode == "AUTO") {
         target_rpm = static_cast<double>(value);
@@ -628,11 +675,15 @@ void BackendHandler::registerController(const QString& name, Controller* control
 }
 
 void BackendHandler::setActiveController(const QString& name) {
+    
+
     auto controller_iterator = registered_controllers.constFind(name);
     if (controller_iterator == registered_controllers.cend()) {
         return;
     }
     active_controller = controller_iterator.value();
+
+    if (active_controller) active_controller->reset();
 }
 
 // EXPERIMENT FUNCTIONS
@@ -643,23 +694,35 @@ void BackendHandler::initialize_stabilizing_thrust() {
 
     int dt_ms = auto_mode_timer ? auto_mode_timer->interval() : 100;
     if (dt_ms <= 0) dt_ms = 100;
-    max_thrust_samples = static_cast<int>((cfg.thrust_stab_wait_time_ms / dt_ms));
+    max_thrust_samples = std::max(1, cfg.thrust_stab_wait_time_ms / dt_ms);
 }
 
 void BackendHandler::executeEmergencyStop() {
+
     experiment_running = false;                    
 	if (basic_auto_timer) basic_auto_timer->stop(); // σε περιπτωση που το πείραμα τρέχει σε auto mode, σταματάμε τον timer
     if (auto_mode_timer) auto_mode_timer->stop();
-    publishThrottle(cfg.min_throttle);             
+    sendThrottle(cfg.min_throttle);             
     if (active_controller) active_controller->reset(); 
     this->resetExperiment();
+
+    if (mode != "MANUAL") {
+        mode = "MANUAL";
+        emit modeChanged(mode);
+    }
+
 }
 
-void BackendHandler::publishThrottle(int new_throttle) {
-
+void BackendHandler::sendThrottle(int new_throttle) {
     desired_throttle = std::clamp(new_throttle, cfg.min_throttle, cfg.max_throttle);
     QString desired_throttle_payload = QString("%1:%2").arg("Throttle").arg(desired_throttle);
-    emit publishMqtt(mqttcfg.mqtt_send_topic, desired_throttle_payload);
+
+	if (selected_data_source == "MQTT") {
+		emit publishMqtt(mqttcfg.mqtt_send_topic, desired_throttle_payload);
+	}
+	else if (selected_data_source == "SERIAL") {
+		serial_sendCommand(desired_throttle_payload);
+	}
 
 }
 
@@ -687,49 +750,74 @@ void BackendHandler::execute_experiment() {
         playAudio(100, "CurrentLimitReached");
     }
     else if (experiment_just_started) {
+        syncMeasurementsFromConfig();
+
         playAudio(100, "ExperimentBeginning");
         experiment_just_started = false;
 		// Στατικό Ή ΟΧΙ πρώτο δυναμικό Ή δυναμικό με 0 ταχύτητα αέρα -> προσπαθω να αποφυγω περιττες μεταβάσεις αλλα ταυτοχρονα να μην χαλάσω την λογική του πειράματος
         if (cfg.experiment_is_static || !cfg.first_experiment || cfg.airspeed <= 0.01) {
-            changeExperimentStage(IncrementRPMTarget);
+                changeExperimentStage(IncrementTarget);      
         }
+
         else {
             changeExperimentStage(WindTunnelTransitionStage);
         }
     }
 
-    switch (experiment_stage) {
+   auto& sel_meas = selected_measurement;
 
-    case IncrementRPMTarget: {
-        if (cfg.use_max_rpm_logic) target_rpm = min(cfg.rpm_step + static_cast<int>(target_rpm), static_cast<int>(cfg.max_rpm));
-        else target_rpm += cfg.rpm_step;
+   switch (experiment_stage) {
+    
+    case IncrementTarget: { // this is for changing the setpoints
+        if (sel_meas->use_max_value_logic) sel_meas->setpoint = min(sel_meas->setpoint_step + sel_meas->setpoint, sel_meas->max_value);
+        else sel_meas->setpoint += sel_meas->setpoint_step;
 
-        lower_rpm_bound = target_rpm - cfg.rpm_clemency;
-        upper_rpm_bound = target_rpm + cfg.rpm_clemency;
+        sel_meas->lower_interval_bound = sel_meas->setpoint - sel_meas->interval_clemency;
+        sel_meas->upper_interval_bound = sel_meas->setpoint + sel_meas->interval_clemency;
 
         if (active_controller) {
-            active_controller->set_new_bounds(lower_rpm_bound, upper_rpm_bound); // εδω τα bounds μου φτιαχνονται με τα rpm
+            active_controller->set_new_bounds(sel_meas->lower_interval_bound, sel_meas->upper_interval_bound); // εδω τα bounds μου φτιαχνονται με τα rpm
         }
+
+        max_throttle_elapsed_ms = 0;
         changeExperimentStage(AdjustThrottle);
         break;
     }
 
     case AdjustThrottle: {
-        if ((tel.rpm >= lower_rpm_bound && tel.rpm <= upper_rpm_bound) || (tel.throttle == cfg.max_throttle)) {
+
+        double current_value = *(sel_meas->value);
+        bool in_bounds = (current_value >= sel_meas->lower_interval_bound && current_value <= sel_meas->upper_interval_bound);
+        
+        if (tel.throttle >= cfg.max_throttle) { // this is necessary to do when having other than Step Controller, in order for it to work properly under Throttle spike
+            max_throttle_elapsed_ms += dt_ms;
+        }
+        else {
+            max_throttle_elapsed_ms = 0;
+        }
+
+        bool saturated_at_max = (max_throttle_elapsed_ms >= MAX_THROTTLE_HOLD_MS);
+
+        if (in_bounds || saturated_at_max) {
+            max_throttle_elapsed_ms = 0;
             changeExperimentStage(StabilizeThrust);
             break;
         }
 
-        if (active_controller) new_throttle = active_controller->update(target_rpm, tel.rpm, tel.throttle, dt_sec); // setpoint με RPM
-
-        publishThrottle(new_throttle);
+        if (active_controller) {
+            new_throttle = active_controller->update(sel_meas->setpoint, current_value, tel.throttle, dt_sec);
+            sendThrottle(new_throttle);
+        }
 
         break;
     }
 
     case StabilizeThrust: {
-        if (!stabilizing_thrust) initialize_stabilizing_thrust();
-        playAudio(100, "StabilizingThrust");
+        if (!stabilizing_thrust) {
+            initialize_stabilizing_thrust();
+            playAudio(100, "StabilizingThrust");
+        }
+        
 
         thrustSampleBuffer.append(tel.thrust);
         if (thrustSampleBuffer.size() > max_thrust_samples) {
@@ -751,9 +839,9 @@ void BackendHandler::execute_experiment() {
     }
 
     case RecordData:
-        if (!target_rpm_reached) {
+        if (!sel_meas->target_value_reached) {
             playAudio(100, "TargetRPMReached");
-            target_rpm_reached = true;
+            sel_meas->target_value_reached = true;
         }
 
         if (!record_data_wait_time_initialized) {
@@ -763,18 +851,20 @@ void BackendHandler::execute_experiment() {
 
         if (record_data_wait_time.msecsTo(QDateTime::currentDateTime()) > cfg.record_data_wait_time_ms) {
 
-            if (target_rpm >= (cfg.max_rpm - cfg.rpm_clemency) || tel.throttle == cfg.max_throttle) {
+            // μονο αμα χρησιμοποιω logic για max/rpm ή max current θα τελειωνει εδω -> βεβαια το current limiting ειναι αλλο κιεχει priority
+            bool reached_max_target = sel_meas->use_max_value_logic && (sel_meas->setpoint >= (sel_meas->max_value - sel_meas->interval_clemency));
+            bool reached_max_throttle = (tel.throttle >= cfg.max_throttle); 
+
+            if (reached_max_target || reached_max_throttle) {
 
                 qDebug() << "Experiment finished successfully.";
                 playAudio(100, "ExperimentFinished");
                 record_data_wait_time_initialized = false;
                 stabilizing_thrust = false;
-                target_rpm_reached = false;
+                sel_meas->target_value_reached = false;
 
                 if (cfg.experiment_is_static) {
-
-                    publishThrottle(cfg.min_throttle);
-
+                    sendThrottle(cfg.min_throttle);
                     if (auto_mode_timer) auto_mode_timer->stop();
                     experiment_just_started = true;
                     emit experimentFinished();
@@ -790,8 +880,8 @@ void BackendHandler::execute_experiment() {
 
             record_data_wait_time_initialized = false;
             stabilizing_thrust = false;
-            target_rpm_reached = false;
-            changeExperimentStage(IncrementRPMTarget);
+            sel_meas->target_value_reached = false;
+            changeExperimentStage(IncrementTarget);
         }
         break;
 
@@ -799,23 +889,24 @@ void BackendHandler::execute_experiment() {
         qDebug() << "Experiment was exited by user or current limit reached";
 
         if (cfg.experiment_is_static) {
-            publishThrottle(cfg.min_throttle);
+            sendThrottle(cfg.min_throttle);
 
             if (auto_mode_timer) auto_mode_timer->stop();
             emit experimentFinished();
 
             experiment_just_started = true;
+            experiment_running = false;
             record_data_wait_time_initialized = false;
             stabilizing_thrust = false;
-            target_rpm_reached = false;
-            experiment_stage = IncrementRPMTarget;
+            sel_meas->target_value_reached = false;
+            experiment_stage = IncrementTarget;
             break;
         }
 
         if (cfg.first_experiment) cfg.first_experiment = false;
 
         record_data_wait_time_initialized = false;
-        target_rpm_reached = false;
+        sel_meas->target_value_reached = false;
         stabilizing_thrust = false;
         ending_transition = true;
 
@@ -834,34 +925,40 @@ void BackendHandler::execute_experiment() {
 		experiment_is_transitioning = true; // σηματοδοτεί ότι το πείραμα βρίσκεται σε φάση transition
 
 		if (!cfg.windtunnel_transitioning) { // αν δεν έχει ξεκινήσει η σταθεροποίηση του transition 
+
             qDebug() << "Starting transition stabilization...";
             cfg.windtunnel_transitioning = true;
-            
-			if (active_controller) active_controller->set_new_bounds(stabilize_target_threshold - clemency, stabilize_target_threshold + clemency); //  ρυθμίζει τα νέα όρια για τον controller με βάση το στόχο και την ανοχή
-			cfg.manual_transition_approved = false; // this variable controls when the windtunnel transition is considered stable enough to proceed to the next stage, users sets this
+            cfg.manual_transition_approved = false; // this variable controls when the windtunnel transition is considered stable enough to proceed to the next stage, users sets this
+			
+            if (step_controller) {
+                step_controller->set_new_bounds(stabilize_target_threshold - clemency, stabilize_target_threshold + clemency); // απλος step_controller στο transition  
+            }
+
+            if (active_controller) active_controller->reset();
         }
 
-        if (active_controller) {
-            new_throttle = active_controller->update(stabilize_target_threshold, current_stabilize_value, tel.throttle, dt_sec);
+        if (step_controller) {
+            new_throttle = step_controller->update(stabilize_target_threshold, current_stabilize_value, tel.throttle, dt_sec);
+            sendThrottle(new_throttle);
         }
 
-        publishThrottle(new_throttle);
-
-        if (cfg.manual_transition_approved) { // an ginei true teleiwsa kai eite telos experiment eite increment rpm gia nea taxythta
+        if (cfg.manual_transition_approved) { // an ginei true teleiwsa kai eite telos experiment eite increment rpm / current gia nea taxythta
 
 			cfg.windtunnel_transitioning = false; // Reset for next transition
 			cfg.manual_transition_approved = false; // Reset for next transition approval
+            experiment_is_transitioning = false;
 
             if (ending_transition) {
                 qDebug() << "Ending calibration manually approved. Ready for next airspeed.";
                 ending_transition = false;
                 experiment_just_started = true;
+                experiment_running = false;
                 if (auto_mode_timer) auto_mode_timer->stop();
                 emit experimentFinished();
             }
             else {
                 qDebug() << "Initial transition manually approved. Starting experiment steps.";
-                changeExperimentStage(IncrementRPMTarget);
+                changeExperimentStage(IncrementTarget);
             }
         }
        
@@ -871,10 +968,19 @@ void BackendHandler::execute_experiment() {
 }
 
 void BackendHandler::resetExperiment() {
-    experiment_stage = IncrementRPMTarget;
-    target_rpm = 0.0;
+    experiment_stage = IncrementTarget;
+    experiment_just_started = true;
+    stabilizing_thrust = false;
+    ending_transition = false;
     record_data_wait_time_initialized = false;
-    thrustSampleBuffer.clear();
     experiment_is_transitioning = false;
-}
+    cfg.windtunnel_transitioning = false;
+    cfg.manual_transition_approved = false;
+    thrustSampleBuffer.clear();
+    max_throttle_elapsed_ms = 0; 
 
+    if (selected_measurement) {
+        selected_measurement->setpoint = 0.0;
+        selected_measurement->target_value_reached = false;
+    }
+}

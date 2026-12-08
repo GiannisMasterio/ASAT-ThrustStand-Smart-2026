@@ -52,6 +52,12 @@ struct ExperimentConfig {
     bool windtunnel_transitioning = false;
     bool use_max_rpm_logic = false;
     bool manual_transition_approved = false; // this variable controls when the windtunnel transition is considered stable enough to proceed to the next stage, users sets this
+
+    QString experiment_target_mode = "RPM"; // "RPM" ή "Current"
+    double current_step = 15.0;
+    double max_current = 30.0;
+    double current_clemency = 1;
+    bool use_max_current_logic = true;
 };
 
 struct CalibrationConfig {

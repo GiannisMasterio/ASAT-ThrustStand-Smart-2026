@@ -16,8 +16,20 @@ struct LogEntry {
     QString propName;
 };
 
+struct MeasurementValue {
+    double* value = nullptr;
+    double setpoint_step;
+    double setpoint;
+    double max_value;
+    double interval_clemency = 40;
+    double lower_interval_bound = 0;
+    double upper_interval_bound = 100;
+    bool use_max_value_logic = false;
+    bool target_value_reached = false;
+};
+
 enum ExperimentStage {
-    IncrementRPMTarget,
+    IncrementTarget,
     AdjustThrottle,
     StabilizeThrust,
     RecordData,
@@ -33,7 +45,7 @@ public:
 
     explicit BackendHandler(QObject* parent, QObject* defaultValue);
        
-    ~BackendHandler() override = default;
+    ~BackendHandler() override;
 
     ExperimentStage getExperimentStage() const {
         return static_cast<ExperimentStage>(experiment_stage);
@@ -56,6 +68,10 @@ public:
     StepController* step_controller = nullptr;
     PidController* pid_controller = nullptr;
     ADRCController* adrc_controller = nullptr;
+
+    MeasurementValue* selected_measurement;
+    MeasurementValue rpm_measurement;
+    MeasurementValue current_measurement;
 
     AudioHandler* audio_handler = nullptr;
 
@@ -101,9 +117,7 @@ public:
     QString selected_propeller;
 
     bool experiment_running = false;
-    bool log_only_during_experiment = true;
     bool experiment_is_transitioning = false;
-    bool experiment_is_static = false;
 
     int audio_click_sfx_volume = 70;
 
@@ -140,6 +154,7 @@ public:
     double sim_actual_airspeed = 0.0;
     std::mt19937 rng{ std::random_device{}() };
 
+    void syncMeasurementsFromConfig();
 protected:
 
     QDateTime stage3_start_time;
@@ -155,26 +170,23 @@ protected:
     const int MONITOR_DURATION_MS = 3000;
 
     double slider_stored_value;
-    double target_rpm = 0;
     int desired_throttle = MIN_THROTTLE;
-
-    double lower_rpm_bound = 0;
-    double upper_rpm_bound = 0;
 
     QString mode;
 
 private:
+    int max_throttle_elapsed_ms = 0;
+    static constexpr int MAX_THROTTLE_HOLD_MS = 2500;
+
     QString function_mode = "Basic";
     bool experiment_just_started = true;
     bool max_throttle_reached = false;
     bool stabilizing_thrust = false;
-    bool target_rpm_reached = false;
+
     bool ending_transition = false;
 
     double battery_removed_voltage_value = 12.8;
 
-    int record_data_wait_time_ms = RECORD_DATA_WAIT_TIME_MS;
-    int thrust_stab_wait_time_ms = THRUST_STAB_WAIT_TIME_MS;
     int transition_stab_wait_time_ms = 3000;
 
     QTimer* mqtt_data_timer = nullptr;
@@ -184,9 +196,9 @@ private:
     int max_transition_samples = 0;
     bool is_sampling = false;
 
-    int experiment_stage = IncrementRPMTarget; // το αρχικοποιώ σε αυτήν την κατάσταση
+    double target_rpm = 0.0;
 
-    int transition_delay_ms = TRANSITION_DELAY_TIME_MS;
+    int experiment_stage = IncrementTarget; // το αρχικοποιώ σε αυτήν την κατάσταση
 
     double calibrate_current(double value);
     double calibrate_thrust(double value);
@@ -194,7 +206,7 @@ private:
 
     double RPMFilter(double new_rpm);
 
-    void publishThrottle(int new_throttle);
+    void sendThrottle(int new_throttle);
     void changeExperimentStage(int new_experiment_stage);
    
     void initialize_stabilizing_thrust();

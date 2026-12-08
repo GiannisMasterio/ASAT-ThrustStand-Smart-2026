@@ -1387,7 +1387,6 @@ void ThrustStandGUI::tune_controller_window() {
                 else if (key == "Kp Value") c.Kp = new_val;
                 else if (key == "Ki Value") c.Ki = new_val;
                 else if (key == "Kd Value") c.Kd = new_val;
-                else if (key == "Clamping Authority (For Clamping Anti-Windup)") c.clamping_authority = new_val;
                 else if (key == "b0 (System Gain)") c.b0 = new_val;
                 else if (key == "Wc (Controller Bandwidth)") c.wc = new_val;
                 else if (key == "Wo (Observer Bandwidth)") c.wo = new_val;
@@ -1454,7 +1453,6 @@ void ThrustStandGUI::updateControllers() {
             qMakePair(QString("Kp Value"), ctrl.Kp),
             qMakePair(QString("Ki Value"), ctrl.Ki),
             qMakePair(QString("Kd Value"), ctrl.Kd),
-            qMakePair(QString("Clamping Authority (For Clamping Anti-Windup)"), ctrl.clamping_authority)
             });
     }
     if (backend_handler->adrc_controller) {
@@ -1464,7 +1462,9 @@ void ThrustStandGUI::updateControllers() {
             qMakePair(QString("Wo (Observer Bandwidth)"), ctrl.wo)
             });
     }
-
+    if (backend_handler->pid_controller) {
+        backend_handler->pid_controller->setOutputLimits(cfg.min_throttle, cfg.max_throttle);
+    }
     updateBottomToolbar();
     qDebug() << "Settings loaded successfully!";
 }
@@ -1475,11 +1475,8 @@ void ThrustStandGUI::stopMotor() {
 
 void ThrustStandGUI::escapeExperiment() {
     if (backend_handler->experiment_running) {
-        if (backend_handler->auto_mode_timer) {
-            backend_handler->auto_mode_timer->stop();
-        }
-        onExperimentFinished();
-        backend_handler->playAudio(backend_handler->audio_click_sfx_volume, "ExperimentCancelled");
+        backend_handler->experiment_running = false;
+        this->updateBottomToolbar();
     }
 }
 
@@ -1679,7 +1676,6 @@ void ThrustStandGUI::setupSettingsFields() {
         { "Torque Coeff B1:", "", "", true, &cal.mat_B1, SettingsElements::Double },
         { "Torque Coeff B2:", "", "", true, &cal.mat_B2, SettingsElements::Double },
         { "Current LSB Selected:", "", "", true, &cal.current_lsb_user_selected, SettingsElements::Double },
-        // ==========================================
 
         // --- Toggles / Booleans ---
         {"Sound:", "", "", false, &(backend_handler->soundOn), SettingsElements::Bool},
@@ -2145,12 +2141,18 @@ void ThrustStandGUI::setupExperimentFields() {
         { "Airspeed (m/sec):", "", "Enter airspeed in m/sec", true, &cfg.airspeed, SettingsElements::Double },
 
         // --- Thrust & RPM Parameters ---
+        { "Target Mode:", "", "", false, &cfg.experiment_target_mode, SettingsElements::String },
         { "Thrust Clemency:", "", "", true, &cfg.thrust_clemency, SettingsElements::Double },
         { "RPM Step:", "", "", true, &cfg.rpm_step, SettingsElements::Int },
         { "Max RPM:", "", "", true, &cfg.max_rpm, SettingsElements::Int },
         { "RPM Clemency:", "", "", true, &cfg.rpm_clemency, SettingsElements::Int },
         { "Use MaxRPM Logic:", "", "", false, &cfg.use_max_rpm_logic, SettingsElements::Bool },
 
+        // --- Current Parameters ---
+        { "Current Step (A):", "", "", true, &cfg.current_step, SettingsElements::Double },
+        { "Max Current (A):", "", "", true, &cfg.max_current, SettingsElements::Double },
+        { "Current Clemency (A):", "", "", true, &cfg.current_clemency, SettingsElements::Double },
+        { "Use Max Current Logic", "", "", false, &cfg.use_max_current_logic, SettingsElements::Bool },
         // --- Timings & Delays ---
         { "Thrust Stabilizing WaitTime (ms):", "", "", true, &cfg.thrust_stab_wait_time_ms, SettingsElements::Int },
         { "Transition Delay Time (ms):", "", "", true, &cfg.transition_delay_ms, SettingsElements::Int },
@@ -2280,6 +2282,13 @@ void ThrustStandGUI::customizeExperiment() {
             if (idx != -1) aoaBox->setCurrentIndex(idx);
             field.entry = aoaBox;
         }
+        else if (field.labeltext == "Target Mode:") {
+            QComboBox* modeBox = new QComboBox(settings_window);
+            modeBox->setMinimumHeight(40);
+            modeBox->addItems({ "RPM", "Current" });
+            modeBox->setCurrentText(cfg.experiment_target_mode);
+            field.entry = modeBox;
+        }
         else {
             QLineEdit* lineEdit = new QLineEdit(field.initialValue, settings_window);
             lineEdit->setMinimumHeight(40);
@@ -2381,6 +2390,7 @@ void ThrustStandGUI::customizeExperiment() {
         backend_handler->experiment_running = true;
 
         this->updateBottomToolbar();
+        backend_handler->syncMeasurementsFromConfig();
         this->start_experiment();
 
         settings_window->close(); 
@@ -2416,7 +2426,13 @@ void ThrustStandGUI::onExperimentFinished() {
 
 void ThrustStandGUI::create_approve_window() {
 
-    QWidget* approve_window = new QWidget(nullptr, Qt::Window);
+    if (approve_window) {
+        approve_window->raise();
+        return;
+    }
+
+    approve_window = new QWidget(nullptr, Qt::Window);
+    approve_window->setWindowFlag(Qt::WindowCloseButtonHint, false);
     approve_window->setObjectName("ModernDialog");
     approve_window->setWindowTitle("Approve Transition");
     approve_window->setMinimumSize(300, 200);
@@ -2445,10 +2461,10 @@ void ThrustStandGUI::create_approve_window() {
     confirmButton->setCursor(Qt::PointingHandCursor);
     layout->addWidget(confirmButton);
 
-    connect(confirmButton, &QPushButton::clicked, this, [confirmButton, approve_window, this]() {
+    connect(confirmButton, &QPushButton::clicked, this, [this]() {
         backend_handler->cfg.manual_transition_approved = true;
         backend_handler->playAudio(backend_handler->audio_click_sfx_volume, "MainClick");
-        approve_window->close();
+        if (approve_window) approve_window->close();
         });
 
     approve_window->show();

@@ -105,10 +105,8 @@ class PidController : public Controller {
     }
 
     void set_clamping_values() {
-        int interval_range = max_real_limit - min_real_limit;
-
-        this->i_max = clamping_authority * interval_range;
-        this->i_min = -1 * this->i_max; 
+        this->i_min = static_cast<double>(min_real_limit);
+        this->i_max = static_cast<double>(max_real_limit);
     }
 
     QVector<QPair<QString, double>> return_parameter_list() {
@@ -117,7 +115,6 @@ class PidController : public Controller {
         parameter_list.push_back(qMakePair("Kp Value", this->Kp));
         parameter_list.push_back(qMakePair("Ki Value", this->Ki));
         parameter_list.push_back(qMakePair("Kd Value", this->Kd));
-        parameter_list.push_back(qMakePair("Clamping Authority (For Clamping Anti-Windup)", this->clamping_authority));
         parameter_list.push_back(qMakePair("AntiWindup Technique", static_cast<double>(this->current_aw_technique)));
         return parameter_list;
     }
@@ -180,7 +177,6 @@ class PidController : public Controller {
             if (param.first == "Kp Value") this->Kp = param.second;
             else if (param.first == "Ki Value") this->Ki = param.second;
             else if (param.first == "Kd Value") this->Kd = param.second;
-            else if (param.first == "Clamping Authority (For Clamping Anti-Windup)") this->clamping_authority = param.second;
             else if (param.first == "AntiWindup Technique") this->current_aw_technique = static_cast<AntiWindupTechniques>(static_cast<int>(param.second));
         }
     }
@@ -190,10 +186,9 @@ class PidController : public Controller {
      int max_real_limit;
 
      double Kp = 0;
-     double Kd = 0;
      double Ki = 0;
-     double clamping_authority = 0.3; // με βαση αυτο βρισκω τα i_min και i_max
-
+     double Kd = 0;
+    
      double i_min = -100;
      double i_max = -100;
      double i_term = 0;
@@ -227,7 +222,7 @@ class ADRCController : public Controller {
          }
 
          if (!is_initialized) {
-
+             this->last_output = std::clamp(current_throttle, this->min_limit, this->max_limit);
              estimate1 = current_measurement_value; // pairnw atofia th metrhsh arxika
 			 estimate2 = -this->b0 * static_cast<double>(this->last_output);// arxikopoiw to estimate2 sto 0
              is_initialized = true;
@@ -286,7 +281,6 @@ private:
     int last_output = 0;
 	double estimate1 = 0.0;     // Observer Estimate for Measurement
     double estimate2 = 0.0;     // Observer Estimate for Total Perturbation
-    bool observer_initialized = false;
 
     // System Constants -> We tune these
     double b0 = 10.0;

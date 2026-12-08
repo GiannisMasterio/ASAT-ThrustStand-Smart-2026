@@ -971,16 +971,19 @@ void PropellerWindow::exportAllGraphs() {
     }
 
     QDir().mkpath("Exports");
+    
+    auto extract = [](const PropellerData& data, const QString& param) -> double {
+        const QHash<QString, double> values = {
+            { "Airspeed (m/s)", data.airspeed },
+            { "Advance Ratio (J)", data.advance_ratio },
+            { "Thrust (N)", data.thrust },
+            { "Efficiency", data.efficiency },
+            { "Torque (N*m)", data.torque },
+            { "Current (A)", data.current },
+            { "Power (Shaft) (W)", data.shaft_power }
+        };
 
-    auto extract = [](const PropellerData& d, const QString& p) -> double {
-        if (p == "Airspeed (m/s)")    return d.airspeed;
-        if (p == "Thrust (N)")        return d.thrust;
-        if (p == "Current (A)")       return d.current;
-        if (p == "Power (Shaft) (W)") return d.shaft_power;
-        if (p == "Torque (N*m)")      return d.torque;
-        if (p == "Advance Ratio (J)") return d.advance_ratio;
-        if (p == "Efficiency")        return d.efficiency;
-        return 0.0;
+        return values.value(param, 0.0);
         };
 
     struct Series {
@@ -1069,7 +1072,6 @@ void PropellerWindow::exportAllGraphs() {
             if (!firstPage) pdf.newPage();
             firstPage = false;
 
-            // Υψηλή ανάλυση (1600x1050) προσαρμοσμένη καθαρά στη σελίδα A4 Landscape
             QPixmap pix = plot.toPixmap(1600, 1050);
             QRect pageRect = painter.viewport();
             QSize scaled = pix.size().scaled(pageRect.size(), Qt::KeepAspectRatio);
@@ -1101,9 +1103,7 @@ void PropellerWindow::exportAllGraphs() {
 
     QStringList createdPdfs;
 
-    // =========================================================================
     // PDF 1: ΣΥΓΚΡΙΣΗ ΟΛΩΝ ΤΩΝ ΠΡΟΠΕΛΩΝ
-    // =========================================================================
     {
         QString pdfPath = QDir("Exports").absoluteFilePath("All_Propellers_Comparison.pdf");
         QPdfWriter pdf(pdfPath);
@@ -1177,9 +1177,7 @@ void PropellerWindow::exportAllGraphs() {
         if (!firstPage) createdPdfs.append(pdfPath);
     }
 
-    // =========================================================================
     // PDF 2+: ΣΥΓΚΡΙΣΗ ΜΕ APC (1 πολυσέλιδο PDF ανά προπέλα)
-    // =========================================================================
     auto backupApc = apcByRpm;
     QString backupApcName = loadedApcName;
 
@@ -1255,7 +1253,6 @@ void PropellerWindow::exportAllGraphs() {
     apcByRpm = backupApc;
     loadedApcName = backupApcName;
 
-    // Ανοίγει αυτόματα το 1ο PDF (και τον φάκελο Exports) για να τα δει αμέσως
     if (!createdPdfs.isEmpty()) {
         QDesktopServices::openUrl(QUrl::fromLocalFile(createdPdfs.first()));
         QDesktopServices::openUrl(QUrl::fromLocalFile(QDir("Exports").absolutePath()));
