@@ -175,6 +175,9 @@ protected:
     QString mode;
 
 private:
+    int in_bounds_elapsed_ms = 0;
+    static constexpr int IN_BOUNDS_HOLD_MS = 1200;
+
     int max_throttle_elapsed_ms = 0;
     static constexpr int MAX_THROTTLE_HOLD_MS = 2500;
 

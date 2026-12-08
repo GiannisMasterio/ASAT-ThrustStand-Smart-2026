@@ -61,8 +61,8 @@ class StepController : public Controller {
 };
 
 class PidController : public Controller {
- public:
-    
+public:
+
     PidController(double Kp, double Ki, double Kd, double i_term, int min_real_limit, int max_real_limit) {
         this->Kp = Kp;
         this->Ki = Ki;
@@ -74,34 +74,41 @@ class PidController : public Controller {
     void setOutputLimits(int min_val, int max_val) {
         this->min_real_limit = min_val;
         this->max_real_limit = max_val;
+        set_clamping_values();
     }
 
     void reset() override {
-        this->i_term = 0;
-        this->prev_error = 0;
+        this->i_term = 0.0;
+        this->prev_measurement = 0.0;
+        this->d_term_filtered = 0.0;
         is_initialized = false;
     }
 
-    int update(double setpoint, double current_measurement_value, int current_throttle, double dt) override { // kanw override to virtual method ths base class
-        if (dt <= 0) return 0.0;
+    int update(double setpoint, double current_measurement_value, int current_throttle, double dt) override {
+        if (dt <= 0.0) return current_throttle;
 
         if (!is_initialized) {
-            this->i_term = current_throttle; // αυτοματη συσσωρευση στον ολοκληρωτικο ορο
-            this->prev_error = setpoint - current_measurement_value;
-			is_initialized = true;
+            this->i_term = std::clamp(static_cast<double>(current_throttle), static_cast<double>(min_real_limit), static_cast<double>(max_real_limit));
+            this->prev_measurement = current_measurement_value;
+            this->d_term_filtered = 0.0;
+            is_initialized = true;
         }
 
         double error = setpoint - current_measurement_value;
         double p_term = error * this->Kp;
-        double d_term = this->Kd * (error - prev_error) / dt;
 
-        i_term = anti_windup_filter(i_term, dt, error, p_term + i_term + d_term);
-  
-        int new_output = std::clamp(static_cast<int>(p_term + i_term + d_term), min_real_limit, max_real_limit);
-        
-        this->prev_error = error;
+        // Derivative-on-Measurement (χωρίς derivative kick σε αλλαγή setpoint)
+        double d_raw = -this->Kd * (current_measurement_value - prev_measurement) / dt;
+        double alpha = (d_filter_tau > 0.0) ? (dt / (d_filter_tau + dt)) : 1.0; // + 1st-order Low-Pass Filter
+        d_term_filtered += alpha * (d_raw - d_term_filtered);
 
-        return new_output;
+        i_term = anti_windup_filter(i_term, dt, error, p_term + i_term + d_term_filtered);
+
+        double total_output = std::clamp(p_term + i_term + d_term_filtered, static_cast<double>(min_real_limit), static_cast<double>(max_real_limit));
+
+        this->prev_measurement = current_measurement_value;
+
+        return static_cast<int>(std::lround(total_output));
     }
 
     void set_clamping_values() {
@@ -109,63 +116,38 @@ class PidController : public Controller {
         this->i_max = static_cast<double>(max_real_limit);
     }
 
-    QVector<QPair<QString, double>> return_parameter_list() {
+    QVector<QPair<QString, double>> return_parameter_list() override {
         QVector<QPair<QString, double>> parameter_list;
-
         parameter_list.push_back(qMakePair("Kp Value", this->Kp));
         parameter_list.push_back(qMakePair("Ki Value", this->Ki));
         parameter_list.push_back(qMakePair("Kd Value", this->Kd));
+        parameter_list.push_back(qMakePair("D Filter Tau (s)", this->d_filter_tau));
         parameter_list.push_back(qMakePair("AntiWindup Technique", static_cast<double>(this->current_aw_technique)));
         return parameter_list;
     }
 
     double anti_windup_filter(double i_term, double dt, double error, double output_unsaturated) {
+        set_clamping_values();
 
         switch (this->current_aw_technique) {
-
         case IntegralClamping:
-
             i_term += this->Ki * error * dt;
-
-            set_clamping_values();
-
-            if (i_term > this->i_max)
-                i_term = this->i_max;
-
-            if (i_term < this->i_min)
-                i_term = this->i_min;
-
+            i_term = std::clamp(i_term, this->i_min, this->i_max);
             break;
 
-        case ConditionalIntegration:
-        {
-            
+        case ConditionalIntegration: {
             bool saturated_high = output_unsaturated > max_real_limit;
             bool saturated_low = output_unsaturated < min_real_limit;
 
-            // Δεν είμαστε saturated
-            if (!saturated_high && !saturated_low) {
-
+            if ((!saturated_high && !saturated_low) ||
+                (saturated_high && error < 0.0) ||
+                (saturated_low && error > 0.0)) {
                 i_term += this->Ki * error * dt;
+                i_term = std::clamp(i_term, this->i_min, this->i_max);
             }
-
-            // Saturated high: integration επιτρέπεται μόνο αν μειώνει το output
-            else if (saturated_high && error < 0) {
-
-                i_term += this->Ki * error * dt;
-            }
-
-            // Saturated low: integration επιτρέπεται μόνο αν αυξάνει το output
-            else if (saturated_low && error > 0) {
-
-                i_term += this->Ki * error * dt;
-            }
-
             break;
         }
         case SimpleTaring:
-
-
             break;
         }
 
@@ -177,28 +159,35 @@ class PidController : public Controller {
             if (param.first == "Kp Value") this->Kp = param.second;
             else if (param.first == "Ki Value") this->Ki = param.second;
             else if (param.first == "Kd Value") this->Kd = param.second;
-            else if (param.first == "AntiWindup Technique") this->current_aw_technique = static_cast<AntiWindupTechniques>(static_cast<int>(param.second));
+            else if (param.first == "D Filter Tau (s)") this->d_filter_tau = std::max(0.0, param.second);
+            else if (param.first == "AntiWindup Technique") {
+                int tech = static_cast<int>(std::lround(param.second));
+                tech = std::clamp(tech, 0, 2);
+                this->current_aw_technique = static_cast<AntiWindupTechniques>(tech);
+            }
         }
     }
 
- private:
-     int min_real_limit;
-     int max_real_limit;
+private:
+    int min_real_limit = 1000;
+    int max_real_limit = 2000;
 
-     double Kp = 0;
-     double Ki = 0;
-     double Kd = 0;
-    
-     double i_min = -100;
-     double i_max = -100;
-     double i_term = 0;
-     double prev_error = 0;
-     
-     bool is_initialized = false; // αυτο το βαζω για bumpless transfer
+    double Kp = 0.0;
+    double Ki = 0.0;
+    double Kd = 0.0;
 
-     enum AntiWindupTechniques { IntegralClamping, ConditionalIntegration, SimpleTaring};
-     AntiWindupTechniques current_aw_technique = IntegralClamping;
+    double i_min = 1000.0;
+    double i_max = 2000.0;
+    double i_term = 0.0;
+    double prev_measurement = 0.0;
 
+    double d_filter_tau = 0.25;   // Σταθερά χρόνου low-pass φίλτρου (s). Μεγαλύτερο = πιο ομαλό D
+    double d_term_filtered = 0.0;
+
+    bool is_initialized = false;
+
+    enum AntiWindupTechniques { IntegralClamping, ConditionalIntegration, SimpleTaring };
+    AntiWindupTechniques current_aw_technique = ConditionalIntegration;
 };
 
 class ADRCController : public Controller {
@@ -232,8 +221,8 @@ class ADRCController : public Controller {
          double d_est1 = estimate2 + this->b0 * this->last_output - (this->beta1 * observer_error);
          double d_est2 = -(this->beta2 * observer_error);
 
-         estimate1 += d_est1 * dt; // ήταν '='
-         estimate2 += d_est2 * dt; // ήταν '='
+         estimate1 += d_est1 * dt;
+         estimate2 += d_est2 * dt; 
 
          double u0 = this->wc * (setpoint - estimate1);
          double u = (u0 - estimate2) / this->b0; // Disturbance Rejection
@@ -283,9 +272,9 @@ private:
     double estimate2 = 0.0;     // Observer Estimate for Total Perturbation
 
     // System Constants -> We tune these
-    double b0 = 10.0;
-    double wc = 5.0;
-    double wo = 20.0;
+    double b0 = 30.0;
+    double wc = 1.0;
+    double wo = 4.0;
 
     // Inner Observer Gains -> Αυτα θα γινουνε update με βαση τα constants
     double beta1 = 40.0;

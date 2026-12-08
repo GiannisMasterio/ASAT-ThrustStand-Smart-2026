@@ -615,6 +615,7 @@ void BackendHandler::manualToggleBasicMode(int state) {
     if (state == Qt::Checked) {
         mode = "AUTO";
         qDebug() << "Mode changed to AUTO";
+        if (active_controller) active_controller->reset();
 
         if (function_mode == "Basic" && !experiment_running) {
             basic_auto_timer->start();
@@ -669,13 +670,13 @@ double BackendHandler::getThrottlePercentage(int current_throttle) {
 }
 
 // AUTO-CONTROLLER FUNCTIONS
+
 void BackendHandler::registerController(const QString& name, Controller* controller) {
     if (controller == nullptr) return;
     registered_controllers.insert(name, controller);
 }
 
 void BackendHandler::setActiveController(const QString& name) {
-    
 
     auto controller_iterator = registered_controllers.constFind(name);
     if (controller_iterator == registered_controllers.cend()) {
@@ -788,17 +789,18 @@ void BackendHandler::execute_experiment() {
 
         double current_value = *(sel_meas->value);
         bool in_bounds = (current_value >= sel_meas->lower_interval_bound && current_value <= sel_meas->upper_interval_bound);
-        
-        if (tel.throttle >= cfg.max_throttle) { // this is necessary to do when having other than Step Controller, in order for it to work properly under Throttle spike
-            max_throttle_elapsed_ms += dt_ms;
-        }
-        else {
-            max_throttle_elapsed_ms = 0;
-        }
+            
+        if (in_bounds) in_bounds_elapsed_ms += dt_ms;
+        else   in_bounds_elapsed_ms = 0;
 
+        if (tel.throttle >= cfg.max_throttle) max_throttle_elapsed_ms += dt_ms;
+        else                                  max_throttle_elapsed_ms = 0;
+
+        bool settled_in_bounds = (in_bounds_elapsed_ms >= IN_BOUNDS_HOLD_MS);
         bool saturated_at_max = (max_throttle_elapsed_ms >= MAX_THROTTLE_HOLD_MS);
 
-        if (in_bounds || saturated_at_max) {
+        if (settled_in_bounds || saturated_at_max) {
+            in_bounds_elapsed_ms = 0;
             max_throttle_elapsed_ms = 0;
             changeExperimentStage(StabilizeThrust);
             break;
