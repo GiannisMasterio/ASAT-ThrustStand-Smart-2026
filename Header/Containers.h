@@ -4,7 +4,7 @@
 #include <QWidget>
 #include <QFrame>
 #include <QString>
-#include "backendhandler.h"
+#include "BackendHandler.h"
 #include "containergraphics.h"
     
 class QLabel;

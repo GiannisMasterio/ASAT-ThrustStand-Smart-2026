@@ -1,13 +1,10 @@
-﻿#include "containers.h"
-#include "constants.h"
-#include "backendhandler.h"
+﻿#include "Containers.h"
+#include "Constants.h"
 #include <QVBoxLayout>
 #include <QLabel>
 #include <QProgressBar>
 #include <QCheckBox>
 #include <QPushButton>
-#include "ThrustStandGUI.h"
-#include "BackendHandler.h"
 
 Containers::Containers(const QString& title, int titleSize, const QString& titleColor,
     double initialValue, bool hasBar, BackendHandler* backend_handler, QWidget* parent)
@@ -225,6 +222,8 @@ void Containers::updateData(double newValue) {
 
 void Containers::handleModeChange(const QString& newMode) {
     if (this->toggle_switch) {
+        QSignalBlocker blocker(this->toggle_switch);
+        this->toggle_switch->setChecked(newMode == "AUTO");
         this->toggle_switch->setText(newMode + " Mode");
     }
     if (this->slider_opener_button) {

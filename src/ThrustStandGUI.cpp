@@ -11,8 +11,8 @@ ThrustStandGUI::ThrustStandGUI(QWidget* parent) : QMainWindow(parent)
     setupExperimentFields();
     loadSettings();
 
-    if (backend_handler->registered_controllers.contains(active_controller_name))
-        backend_handler->setActiveController(active_controller_name);
+    if (backend_handler->registered_controllers.contains(selected_controller_name))
+        backend_handler->setSelectedController(selected_controller_name);
 
     setWindowTitle(WINDOW_NAME);
     resize(RES_WIDTH, RES_HEIGHT);
@@ -510,11 +510,22 @@ void ThrustStandGUI::updateBottomToolbar() {
     if (statusIconButton) statusIconButton->setIcon(QIcon(status_icon_path));
     if (saveIconButton) saveIconButton->setIcon(QIcon(save_icon_path));
     if (loggingIconButton) loggingIconButton->setIcon(QIcon(logging_icon_path));
+
+    updateControllerIndicator();
 }
 
 void ThrustStandGUI::updateControllerIndicator() {
-    if (controllerIndicator)
-        controllerIndicator->setText("●  " + active_controller_name.toUpper());
+    if (!controllerIndicator || !backend_handler) return;
+
+    Controller* current_controller = (backend_handler->experiment_running && backend_handler->experiment_controller)
+        ? backend_handler->experiment_controller : backend_handler->selected_controller;
+       
+    QString name = backend_handler->registered_controllers.key(current_controller, selected_controller_name);
+    QString text = "●  " + name.toUpper();
+
+    if (controllerIndicator->text() != text) {
+        controllerIndicator->setText(text);
+    }
 }
 
 // WINDOWS
@@ -755,8 +766,8 @@ void ThrustStandGUI::calibrate_parameters_window() {
     mainLayout->addWidget(makeDivider());
     mainLayout->addSpacing(4);
 
-    // =========== THRUST (ΑΝΕΞΑΡΤΗΤΟ - L2) ===========
-    mainLayout->addWidget(makeGroupTitle("THRUST (INDEPENDENT - L2)"));
+    // =========== THRUST (L2 + TORQUE CROSS-TALK) ===========
+    mainLayout->addWidget(makeGroupTitle("THRUST (L2 + TORQUE CROSS-TALK)"));
 
     QCheckBox* checkManualThrust = new QCheckBox("Enable PC-Side Thrust Calibration", cal_window);
     checkManualThrust->setChecked(cal.manual_thrust_calibration);
@@ -786,18 +797,21 @@ void ThrustStandGUI::calibrate_parameters_window() {
     mainLayout->addLayout(thrustCalRow);
 
     QHBoxLayout* thrustFactorDirLabels = new QHBoxLayout();
-    thrustFactorDirLabels->addWidget(makeSectionLabel("THRUST FACTOR (STEPS/GRAM)"), 2);
+    thrustFactorDirLabels->addWidget(makeSectionLabel("THRUST FACTOR (STEPS/G)"), 2);
+    thrustFactorDirLabels->addWidget(makeSectionLabel("CROSS-TALK A1 (L1+L3)"), 2);
     thrustFactorDirLabels->addWidget(makeSectionLabel("DIRECTION"), 1);
     mainLayout->addLayout(thrustFactorDirLabels);
 
     QHBoxLayout* thrustFactorDirRow = new QHBoxLayout();
     QLineEdit* editThrustCalibrationFactor = makeNumberField(cal.thrust_calibration_factor, 6);
+    QLineEdit* editA1 = makeNumberField(cal.mat_A1, 8);
     QComboBox* comboDirection = new QComboBox(cal_window);
     comboDirection->setMinimumHeight(34);
     comboDirection->addItem("Standard (1.0)", 1.0);
     comboDirection->addItem("Inverted (-1.0)", -1.0);
     comboDirection->setCurrentIndex((cal.direction_sign > 0) ? 0 : 1);
     thrustFactorDirRow->addWidget(editThrustCalibrationFactor, 2);
+    thrustFactorDirRow->addWidget(editA1, 2);
     thrustFactorDirRow->addWidget(comboDirection, 1);
     mainLayout->addLayout(thrustFactorDirRow);
 
@@ -957,7 +971,7 @@ void ThrustStandGUI::calibrate_parameters_window() {
     QTimer* liveTimer = new QTimer(cal_window);
     connect(liveTimer, &QTimer::timeout, cal_window,
         [&cal, lblLiveL1, lblLiveL2, lblLiveL3, lblLiveThrust, lblLiveTorque,
-        checkThrustLut, editTareNewtonOffset, editThrustCalibrationFactor, comboDirection,
+        checkThrustLut, editTareNewtonOffset, editThrustCalibrationFactor, editA1, comboDirection,
         editGeomA, editGeomL, editTareL1, editTareL3, editB1, editB2, comboTorqueDirection]() {
 
             double rL1 = cal.last_raw_l1;
@@ -968,15 +982,18 @@ void ThrustStandGUI::calibrate_parameters_window() {
             lblLiveL2->setText(QString::number(rL2, 'f', 1));
             lblLiveL3->setText(QString::number(rL3, 'f', 1));
 
-            // Calibrated Thrust (N) + προαιρετικό LUT
-            double tareL2 = editTareNewtonOffset->text().toDouble();
+            double dL1 = rL1 - editTareL1->text().toDouble();
+            double dL2 = rL2 - editTareNewtonOffset->text().toDouble();
+            double dL3 = rL3 - editTareL3->text().toDouble();
+
+            // Calibrated Thrust (N) με Torque cross-talk (A1) + προαιρετικό LUT
             double factor = editThrustCalibrationFactor->text().toDouble();
+            double A1 = editA1->text().toDouble();
             double dir = comboDirection->currentData().toDouble();
-            double dL2 = rL2 - tareL2;
 
             double thrustN = 0.0;
             if (std::abs(factor) > 1e-9) {
-                double grams = (dL2 / factor) * dir;
+                double grams = ((dL2 / factor) + A1 * (dL1 + dL3)) * dir;
                 if (checkThrustLut->isChecked()) {
                     grams = cal.applyThrustLut(grams);
                 }
@@ -984,7 +1001,7 @@ void ThrustStandGUI::calibrate_parameters_window() {
             }
             lblLiveThrust->setText(QString("%1 N").arg(thrustN, 0, 'f', 3));
 
-            // Calibrated Torque (N·m) + direction sign
+            // Calibrated Torque (N·m) με Thrust cross-talk (B2)
             double a = editGeomA->text().toDouble();
             double l = editGeomL->text().toDouble();
             double K = (l > a && (l + a) != 0.0) ? ((l - a) / (l + a)) : 0.0;
@@ -992,10 +1009,7 @@ void ThrustStandGUI::calibrate_parameters_window() {
             double B2 = editB2->text().toDouble();
             double torqueDir = comboTorqueDirection->currentData().toDouble();
 
-            double dL1 = rL1 - editTareL1->text().toDouble();
-            double dL3 = rL3 - editTareL3->text().toDouble();
             double torqueNm = (B1 * (K * dL1 + dL3) + B2 * dL2) * torqueDir;
-
             lblLiveTorque->setText(QString("%1 N·m").arg(torqueNm, 0, 'f', 4));
         });
     liveTimer->start(100);
@@ -1050,7 +1064,8 @@ void ThrustStandGUI::calibrate_parameters_window() {
     // --- 2. CALIBRATE THRUST ---
     connect(btnCalThrust, &QPushButton::clicked, cal_window,
         [&cal, runSampling3, tareT, editThrustKnownWeight, editTareNewtonOffset,
-        editThrustCalibrationFactor, checkManualThrust, statusLabel]() {
+        editThrustCalibrationFactor, editA1, editGeomA, editGeomL, editB1, editB2,
+        checkManualThrust, statusLabel]() {
             double grams = editThrustKnownWeight->text().toDouble();
             if (grams <= 0.0) {
                 statusLabel->setText("Error: Enter a valid Thrust weight (> 0 g).");
@@ -1062,7 +1077,8 @@ void ThrustStandGUI::calibrate_parameters_window() {
             double t3 = (*tareT)[2];
 
             runSampling3("Thrust Load",
-                [&cal, grams, t1, t2, t3, editThrustCalibrationFactor, checkManualThrust, statusLabel](std::array<double, 3> avg) {
+                [&cal, grams, t1, t2, t3, editThrustCalibrationFactor, editA1,
+                editGeomA, editGeomL, editB1, editB2, checkManualThrust, statusLabel](std::array<double, 3> avg) {
                     double l1 = avg[0] - t1;
                     double l2 = avg[1] - t2;
                     double l3 = avg[2] - t3;
@@ -1072,16 +1088,54 @@ void ThrustStandGUI::calibrate_parameters_window() {
                         return;
                     }
 
-                    double factor = l2 / grams; // steps / gram
-                    editThrustCalibrationFactor->setText(QString::number(factor, 'f', 6));
-                    checkManualThrust->setChecked(true);
-
                     cal.ref_T_l1 = l1;
                     cal.ref_T_l2 = l2;
                     cal.ref_T_l3 = l3;
+                    cal.ref_T_grams = grams;
                     cal.has_thrust_ref = true;
 
-                    statusLabel->setText(QString("Thrust Calibrated! Factor: %1 (cross-talk ref saved)").arg(factor, 0, 'f', 4));
+                    double factor = l2 / grams; // fallback (ανεξάρτητο)
+                    double A1 = 0.0;
+
+                    if (cal.has_torque_ref) {
+                        // 1. Λύση για Thrust cross-talk (A1, A2 -> factor = 1/A2)
+                        double S_T = l1 + l3;
+                        double S_Q = cal.ref_Q_l1 + cal.ref_Q_l3;
+                        double detA = S_T * cal.ref_Q_l2 - l2 * S_Q;
+
+                        if (std::abs(detA) > 1e-6) {
+                            double A2 = (-grams * S_Q) / detA;
+                            if (std::abs(A2) > 1e-12) {
+                                A1 = (grams * cal.ref_Q_l2) / detA;
+                                factor = 1.0 / A2;
+                            }
+                        }
+
+                        // 2. Ενημέρωση και των Torque coeffs (B1, B2) αν η γεωμετρία είναι έγκυρη
+                        double a = editGeomA->text().toDouble();
+                        double l = editGeomL->text().toDouble();
+                        if (l > a && (l + a) != 0.0) {
+                            double K = (l - a) / (l + a);
+                            double P_T = K * l1 + l3;
+                            double P_Q = K * cal.ref_Q_l1 + cal.ref_Q_l3;
+                            double detB = P_T * cal.ref_Q_l2 - l2 * P_Q;
+                            if (std::abs(detB) > 1e-6) {
+                                editB1->setText(QString::number((-cal.ref_Q_Nm * l2) / detB, 'f', 8));
+                                editB2->setText(QString::number((cal.ref_Q_Nm * P_T) / detB, 'f', 8));
+                            }
+                        }
+
+                        statusLabel->setText(QString("Full Cross-Talk Calibrated! Factor: %1, A1: %2")
+                            .arg(factor, 0, 'f', 4).arg(A1, 0, 'f', 6));
+                    }
+                    else {
+                        statusLabel->setText(QString("Thrust Calibrated! Factor: %1 (cross-talk ref saved)")
+                            .arg(factor, 0, 'f', 4));
+                    }
+
+                    editThrustCalibrationFactor->setText(QString::number(factor, 'f', 6));
+                    editA1->setText(QString::number(A1, 'f', 8));
+                    checkManualThrust->setChecked(true);
                 });
         });
 
@@ -1099,7 +1153,8 @@ void ThrustStandGUI::calibrate_parameters_window() {
     // --- 4. CALIBRATE TORQUE ---
     connect(btnCalTorque, &QPushButton::clicked, cal_window,
         [&cal, runSampling3, tareQ, editTorqueKnownWeight, editGeomA, editGeomL,
-        editTareL1, editTareL3, editB1, editB2, checkManualTorque, statusLabel]() {
+        editTareL1, editTareL3, editB1, editB2, editThrustCalibrationFactor, editA1,
+        checkManualTorque, statusLabel]() {
             double grams = editTorqueKnownWeight->text().toDouble();
             double a = editGeomA->text().toDouble();
             double l = editGeomL->text().toDouble();
@@ -1117,25 +1172,48 @@ void ThrustStandGUI::calibrate_parameters_window() {
             double t3 = editTareL3->text().toDouble();
 
             runSampling3("Torque Load",
-                [&cal, K, Q_cal, t1, t2, t3, editB1, editB2, checkManualTorque, statusLabel](std::array<double, 3> avg) {
+                [&cal, K, Q_cal, t1, t2, t3, editB1, editB2, editThrustCalibrationFactor, editA1,
+                checkManualTorque, statusLabel](std::array<double, 3> avg) {
                     double l1_Q = avg[0] - t1;
                     double l2_Q = avg[1] - t2;
                     double l3_Q = avg[2] - t3;
                     double P_Q = K * l1_Q + l3_Q;
 
+                    cal.ref_Q_l1 = l1_Q;
+                    cal.ref_Q_l2 = l2_Q;
+                    cal.ref_Q_l3 = l3_Q;
+                    cal.ref_Q_Nm = Q_cal;
+                    cal.has_torque_ref = true;
+
                     double B1 = 0.0, B2 = 0.0;
 
                     if (cal.has_thrust_ref) {
+                        // 1. Λύση για Torque (B1, B2)
                         double P_T = K * cal.ref_T_l1 + cal.ref_T_l3;
-                        double det = P_T * l2_Q - cal.ref_T_l2 * P_Q;
+                        double detB = P_T * l2_Q - cal.ref_T_l2 * P_Q;
 
-                        if (std::abs(det) < 1e-6) {
+                        if (std::abs(detB) < 1e-6) {
                             statusLabel->setText("Error: Matrix determinant too small. Check loads.");
                             return;
                         }
-                        B1 = (-Q_cal * cal.ref_T_l2) / det;
-                        B2 = (Q_cal * P_T) / det;
-                        statusLabel->setText(QString("Torque Calibrated (with L2 cross-talk)! K=%1, τ=%2 N·m")
+                        B1 = (-Q_cal * cal.ref_T_l2) / detB;
+                        B2 = (Q_cal * P_T) / detB;
+
+                        // 2. Λύση για Thrust cross-talk (A1, A2 -> factor = 1/A2)
+                        double S_T = cal.ref_T_l1 + cal.ref_T_l3;
+                        double S_Q = l1_Q + l3_Q;
+                        double detA = S_T * l2_Q - cal.ref_T_l2 * S_Q;
+
+                        if (std::abs(detA) > 1e-6 && cal.ref_T_grams > 0.0) {
+                            double A1 = (cal.ref_T_grams * l2_Q) / detA;
+                            double A2 = (-cal.ref_T_grams * S_Q) / detA;
+                            if (std::abs(A2) > 1e-12) {
+                                editThrustCalibrationFactor->setText(QString::number(1.0 / A2, 'f', 6));
+                                editA1->setText(QString::number(A1, 'f', 8));
+                            }
+                        }
+
+                        statusLabel->setText(QString("Full Cross-Talk Calibrated! K=%1, τ=%2 N·m")
                             .arg(K, 0, 'f', 2).arg(Q_cal, 0, 'f', 4));
                     }
                     else {
@@ -1158,7 +1236,7 @@ void ThrustStandGUI::calibrate_parameters_window() {
     // --- APPLY ---
     connect(btnConfirm, &QPushButton::clicked, this, [this, &cal,
         checkManualCurrent, editLsbSelected,
-        checkManualThrust, checkThrustLut, editThrustCalibrationFactor, comboDirection,
+        checkManualThrust, checkThrustLut, editThrustCalibrationFactor, editA1, comboDirection,
         editTareL1, editTareNewtonOffset, editTareL3,
         checkManualTorque, editGeomA, editGeomL, editB1, editB2, comboTorqueDirection,
         cal_window]() {
@@ -1176,6 +1254,7 @@ void ThrustStandGUI::calibrate_parameters_window() {
             bool   next_manual_thrust = checkManualThrust->isChecked();
             bool   next_thrust_lut = checkThrustLut->isChecked();
             double next_thrust_factor = editThrustCalibrationFactor->text().toDouble();
+            double next_A1 = editA1->text().toDouble();
             double next_direction = comboDirection->currentData().toDouble();
 
             double next_tare_l1 = editTareL1->text().toDouble();
@@ -1192,6 +1271,7 @@ void ThrustStandGUI::calibrate_parameters_window() {
                 cal.manual_thrust_calibration != next_manual_thrust ||
                 cal.enable_thrust_lut != next_thrust_lut ||
                 (cal.thrust_calibration_factor != next_thrust_factor && next_thrust_factor != 0) ||
+                cal.mat_A1 != next_A1 ||
                 cal.direction_sign != next_direction ||
                 cal.tare_l1 != next_tare_l1 ||
                 cal.tare_thrust_offset != next_tare_thrust ||
@@ -1208,6 +1288,7 @@ void ThrustStandGUI::calibrate_parameters_window() {
             cal.manual_thrust_calibration = next_manual_thrust;
             cal.enable_thrust_lut = next_thrust_lut;
             if (next_thrust_factor != 0) cal.thrust_calibration_factor = next_thrust_factor;
+            cal.mat_A1 = next_A1;
             cal.direction_sign = next_direction;
             cal.tare_l1 = next_tare_l1;
             cal.tare_thrust_offset = next_tare_thrust;
@@ -1230,6 +1311,7 @@ void ThrustStandGUI::calibrate_parameters_window() {
 
     cal_window->show();
 }
+
 
 void ThrustStandGUI::tune_controller_window() {
     QWidget* tune_controller_window = new QWidget(nullptr, Qt::Window);
@@ -1335,7 +1417,7 @@ void ThrustStandGUI::tune_controller_window() {
 
     connect(selectControllerBox, &QComboBox::currentTextChanged, tune_controller_window, populateFields);
 
-    QString initialController = active_controller_name;
+    QString initialController = selected_controller_name;
     if (!backend_handler->registered_controllers.contains(initialController))
         initialController = selectControllerBox->itemText(0);
 
@@ -1365,7 +1447,7 @@ void ThrustStandGUI::tune_controller_window() {
             }
 
             QVector<QPair<QString, double>> updated_params;
-            bool changed = (active_controller_name != selectedName);
+            bool changed = (selected_controller_name != selectedName);
 
             auto& c = backend_handler->ctrl_cfg;
             auto& cfg = backend_handler->cfg;
@@ -1393,9 +1475,9 @@ void ThrustStandGUI::tune_controller_window() {
             }
 
             ctrler->set_new_parameters(updated_params);
-            this->backend_handler->setActiveController(selectedName);
+            this->backend_handler->setSelectedController(selectedName);
 
-            active_controller_name = selectedName;
+            selected_controller_name = selectedName;
             updateControllerIndicator();
 
             // 3. Αν υπήρξε αλλαγή, ενεργοποιούμε το κουμπί Save στο toolbar
@@ -1639,22 +1721,24 @@ void ThrustStandGUI::setupSettingsFields() {
 
     settings_fields = QVector<SettingsElements>{
         // --- Data & MQTT ---
-        {"Data Source:", "", "", false, &backend_handler->selected_data_source, SettingsElements::String},
-        {"Receive Topic (Subscription):", "", "", false, &mqttcfg.mqtt_receive_topic, SettingsElements::String},
-        {"Send Topic (Publishing):", "", "", false, &mqttcfg.mqtt_send_topic, SettingsElements::String},
+        { { "Data Source:", "", "", false, &backend_handler->selected_data_source, SettingsElements::String },
+        { "MQTT Broker IP:", "", "e.g. 192.168.1.10", false, &mqttcfg.mqtt_broker, SettingsElements::String },
+        { "MQTT Port:", "", "1883", true, &mqttcfg.mqtt_port, SettingsElements::Int },
+        { "Receive Topic (Subscription):", "", "", false, &mqttcfg.mqtt_receive_topic, SettingsElements::String },
+        { "Send Topic (Publishing):", "", "", false, &mqttcfg.mqtt_send_topic, SettingsElements::String },
 
         // --- Configuration ---
-        {"Propeller Name:", "", "", false, &cfg.propeller_name, SettingsElements::String},
-        {"Angle Of Attack (deg):", "", "Enter AOA", true, &cfg.angle_of_attack, SettingsElements::Double},
-        {"Airspeed (m/sec):", "", "Enter airspeed", true, &cfg.airspeed, SettingsElements::Double},
-        {"Min Throttle (us):", "", "", true, &cfg.min_throttle, SettingsElements::Int},
-        {"Max Throttle (us):", "", "", true, &cfg.max_throttle, SettingsElements::Int},
-        {"Max RPM:", "", "", true, &cfg.max_rpm, SettingsElements::Int},
-        {"RPM Clemency:", "", "", true, &cfg.rpm_clemency, SettingsElements::Int},
-        {"RPM Step:", "", "", true, &cfg.rpm_step, SettingsElements::Int},
-        {"Thrust Stabilizing WaitTime (ms):", "", "", true, &cfg.thrust_stab_wait_time_ms, SettingsElements::Int},
-        {"Wait After Thrust (ms):", "", "", true, &cfg.record_data_wait_time_ms, SettingsElements::Int},
-        {"Current Limit (A):", "", "", true, &cfg.current_limit, SettingsElements::Double},
+        { "Propeller Name:", "", "", false, &cfg.propeller_name, SettingsElements::String },
+        { "Angle Of Attack (deg):", "", "Enter AOA", true, &cfg.angle_of_attack, SettingsElements::Double },
+        { "Airspeed (m/sec):", "", "Enter airspeed", true, &cfg.airspeed, SettingsElements::Double },
+        { "Min Throttle (us):", "", "", true, &cfg.min_throttle, SettingsElements::Int },
+        { "Max Throttle (us):", "", "", true, &cfg.max_throttle, SettingsElements::Int },
+        { "Max RPM:", "", "", true, &cfg.max_rpm, SettingsElements::Int },
+        { "RPM Clemency:", "", "", true, &cfg.rpm_clemency, SettingsElements::Int },
+        { "RPM Step:", "", "", true, &cfg.rpm_step, SettingsElements::Int },
+        { "Thrust Stabilizing WaitTime (ms):", "", "", true, &cfg.thrust_stab_wait_time_ms, SettingsElements::Int },
+        { "Wait After Thrust (ms):", "", "", true, &cfg.record_data_wait_time_ms, SettingsElements::Int },
+        { "Current Limit (A):", "", "", true, &cfg.current_limit, SettingsElements::Double },
 
         // --- CALIBRATION (NEW FIELDS FOR SAVING)---
         { "Current Offset (A):", "", "", true, &cal.current_offset, SettingsElements::Double },
@@ -1667,6 +1751,7 @@ void ThrustStandGUI::setupSettingsFields() {
         { "Torque Direction Sign:", "", "", true, &cal.torque_direction_sign, SettingsElements::Double },
         // Tare & Factors
         { "Thrust Cal Factor:", "", "", true, &cal.thrust_calibration_factor, SettingsElements::Double },
+        { "Thrust Coeff A1:", "", "", true, &cal.mat_A1, SettingsElements::Double },
         { "Thrust Tare (RAW):", "", "", true, &cal.tare_thrust_offset, SettingsElements::Double },
         { "Direction Sign:", "", "", true, &cal.direction_sign, SettingsElements::Double },
         { "Torque Tare L1 (RAW):", "", "", true, &cal.tare_l1, SettingsElements::Double },
@@ -1678,25 +1763,24 @@ void ThrustStandGUI::setupSettingsFields() {
         { "Current LSB Selected:", "", "", true, &cal.current_lsb_user_selected, SettingsElements::Double },
 
         // --- Toggles / Booleans ---
-        {"Sound:", "", "", false, &(backend_handler->soundOn), SettingsElements::Bool},
-        {"Log Only On Experiment:", "", "", false, &(cfg.log_only_during_experiment), SettingsElements::Bool},
-        {"RPM Filter:", "", "", false, &(backend_handler->use_rpm_filter), SettingsElements::Bool},
+        { "Sound:", "", "", false, &(backend_handler->soundOn), SettingsElements::Bool },
+        { "Log Only On Experiment:", "", "", false, &(cfg.log_only_during_experiment), SettingsElements::Bool },
+        { "RPM Filter:", "", "", false, &(backend_handler->use_rpm_filter), SettingsElements::Bool },
 
         // --- STEP CONTROLLER ---
-        { "Throttle Increase Step:", "", "Throttle Step", true, &ctrl.throttle_step, SettingsElements::Int},
+        { "Throttle Increase Step:", "", "Throttle Step", true, &ctrl.throttle_step, SettingsElements::Int },
         // --- PID CONTROLLER ---
         { "Kp:", "", "Proportional Gain", true, &ctrl.Kp, SettingsElements::Double },
         { "Ki:", "", "Integral Gain", true, &ctrl.Ki, SettingsElements::Double },
         { "Kd:", "", "Derivative Gain", true, &ctrl.Kd, SettingsElements::Double },
         { "Clamping Authority:", "", "0.0 - 1.0", true, &ctrl.clamping_authority, SettingsElements::Double },
 
-         // --- ADRC CONTROLLER ---
+        // --- ADRC CONTROLLER ---
         { "ADRC: b0 (Gain):", "", "System Gain", true, &ctrl.b0, SettingsElements::Double },
         { "ADRC: Wc (Bandwidth):", "", "Controller Bandwidth", true, &ctrl.wc, SettingsElements::Double },
         { "ADRC: Wo (Observer):", "", "Observer Bandwidth", true, &ctrl.wo, SettingsElements::Double },
-
-        { "Active Controller:", "", "", false, &active_controller_name, SettingsElements::String }
-    };
+        { "Selected Controller:", "", "", false, &selected_controller_name, SettingsElements::String }
+   } };
 }
 
 void ThrustStandGUI::chooseSettings() {
@@ -1754,6 +1838,7 @@ void ThrustStandGUI::chooseSettings() {
             field.labeltext == "Manual Thrust Calibration:" ||
             field.labeltext == "Manual Torque Calibration:" ||
             field.labeltext == "Thrust Cal Factor:" ||
+            field.labeltext == "Thrust Coeff A1:" ||
             field.labeltext == "Thrust Tare (RAW):" ||
             field.labeltext == "Direction Sign:" ||
             field.labeltext == "Current LSB Selected:" ||
@@ -1845,7 +1930,7 @@ void ThrustStandGUI::chooseSettings() {
         if (field.labeltext == "Sound:") {
             target = audioLayout;
         }
-        else if (field.labeltext.contains("Topic")) {
+        else if (field.labeltext.contains("Topic") || field.labeltext.contains("MQTT")) {
             target = mqttLayout;
         }
         else if (field.labeltext.contains("Max") || field.labeltext.contains("Min") || field.labeltext.contains("Limit")) {
@@ -1882,23 +1967,25 @@ void ThrustStandGUI::chooseSettings() {
 
     connect(confirmButton, &QPushButton::clicked, this, [this, settings_window]() mutable {
 
-        QString new_rx, new_tx;
+        QString new_rx, new_tx, new_broker;
         for (const auto& f : settings_fields) {
             if (!f.entry) continue;
 
+            if (f.labeltext == "MQTT Broker IP:") new_broker = qobject_cast<QLineEdit*>(f.entry)->text().trimmed();
             if (f.labeltext == "Receive Topic (Subscription):") new_rx = qobject_cast<QLineEdit*>(f.entry)->text().trimmed();
             if (f.labeltext == "Send Topic (Publishing):") new_tx = qobject_cast<QLineEdit*>(f.entry)->text().trimmed();
         }
 
-        if (new_rx.isEmpty() || new_tx.isEmpty()) {
-            QMessageBox::warning(settings_window, "Error", "MQTT Topics cannot be empty.");
+        if (new_broker.isEmpty() || new_rx.isEmpty() || new_tx.isEmpty()) {
+            QMessageBox::warning(settings_window, "Error", "MQTT Broker IP and Topics cannot be empty.");
             return;
         }
 
         double old_current_offset = backend_handler->cal.current_offset;
+        QString old_broker = backend_handler->mqttcfg.mqtt_broker;
         QString old_rx_topic = backend_handler->mqttcfg.mqtt_receive_topic;
         QString old_tx_topic = backend_handler->mqttcfg.mqtt_send_topic;
-        const QString old_controller_name = active_controller_name;
+        const QString old_controller_name = selected_controller_name;
 
         bool changed = false;
 
@@ -1949,9 +2036,9 @@ void ThrustStandGUI::chooseSettings() {
             this->updateBottomToolbar();
         }
 
-        if (active_controller_name != old_controller_name &&
-            backend_handler->registered_controllers.contains(active_controller_name)) {
-            backend_handler->setActiveController(active_controller_name);
+        if (selected_controller_name != old_controller_name &&
+            backend_handler->registered_controllers.contains(selected_controller_name)) {
+            backend_handler->setSelectedController(selected_controller_name);
         }
         updateControllerIndicator();
 
@@ -1965,8 +2052,7 @@ void ThrustStandGUI::chooseSettings() {
             backend_handler->pid_controller->set_new_parameters({
                 qMakePair(QString("Kp Value"), ctrl.Kp),
                 qMakePair(QString("Ki Value"), ctrl.Ki),
-                qMakePair(QString("Kd Value"), ctrl.Kd),
-                qMakePair(QString("Clamping Authority (For Clamping Anti-Windup)"), ctrl.clamping_authority)
+                qMakePair(QString("Kd Value"), ctrl.Kd)
                 });
         }
         if (backend_handler->adrc_controller) {
@@ -1990,7 +2076,8 @@ void ThrustStandGUI::chooseSettings() {
         backend_handler->setSoundStatus(backend_handler->soundOn);
         backend_handler->playAudio(backend_handler->audio_click_sfx_volume, "MainClick");
 
-        if (old_rx_topic != backend_handler->mqttcfg.mqtt_receive_topic ||
+        if (old_broker != backend_handler->mqttcfg.mqtt_broker ||
+            old_rx_topic != backend_handler->mqttcfg.mqtt_receive_topic ||
             old_tx_topic != backend_handler->mqttcfg.mqtt_send_topic) {
             backend_handler->change_mqtt_topic();
         }
@@ -2116,6 +2203,8 @@ void ThrustStandGUI::loadSettings() {
 
     file.close();
 
+    backend_handler->change_mqtt_topic();
+
     this->updateControllers();
     this->updateBottomToolbar();
     backend_handler->audio_handler->setSoundStatus(backend_handler->soundOn);
@@ -2142,6 +2231,7 @@ void ThrustStandGUI::setupExperimentFields() {
 
         // --- Thrust & RPM Parameters ---
         { "Target Mode:", "", "", false, &cfg.experiment_target_mode, SettingsElements::String },
+        { "Initial Step Setpoints:", "", "0 = disabled", true, &cfg.initial_step_setpoints, SettingsElements::Int },
         { "Thrust Clemency:", "", "", true, &cfg.thrust_clemency, SettingsElements::Double },
         { "RPM Step:", "", "", true, &cfg.rpm_step, SettingsElements::Int },
         { "Max RPM:", "", "", true, &cfg.max_rpm, SettingsElements::Int },
@@ -2160,8 +2250,7 @@ void ThrustStandGUI::setupExperimentFields() {
 
         // --- Experiment Bounds ---
         { "Experiment is Static", "", "", false, &cfg.experiment_is_static, SettingsElements::Bool },
-        { "First Experiment", "", "", false, &cfg.first_experiment, SettingsElements::Bool },
-        { "Last Experiment", "", "", false, &cfg.last_experiment, SettingsElements::Bool }
+        { "First Experiment", "", "", false, &cfg.first_experiment, SettingsElements::Bool }
     };
 
 }
@@ -2175,7 +2264,7 @@ void ThrustStandGUI::customizeExperiment() {
     QWidget* settings_window = new QWidget(nullptr, Qt::Window);
     settings_window->setObjectName("ModernDialog");
     settings_window->setWindowTitle("Experiment Settings");
-    settings_window->setMinimumSize(880, 700);
+    settings_window->setMinimumSize(900, 620);
     settings_window->setWindowModality(Qt::ApplicationModal);
     settings_window->setAttribute(Qt::WA_DeleteOnClose);
     settings_window->setAttribute(Qt::WA_StyledBackground, true);
@@ -2183,7 +2272,7 @@ void ThrustStandGUI::customizeExperiment() {
     settings_window->setStyleSheet(DIALOG_STYLE);
 
     QVBoxLayout* layout = new QVBoxLayout(settings_window);
-    layout->setContentsMargins(32, 26, 32, 26);
+    layout->setContentsMargins(32, 24, 32, 24);
     layout->setSpacing(10);
 
     QLabel* header = new QLabel("EXPERIMENT SETTINGS", settings_window);
@@ -2193,9 +2282,9 @@ void ThrustStandGUI::customizeExperiment() {
     header->setFont(hf);
     header->setAlignment(Qt::AlignCenter);
     layout->addWidget(header);
-    layout->addSpacing(8);
+    layout->addSpacing(6);
 
-    auto createSection = [&](const QString& title) {
+    auto makeSectionHeader = [&](const QString& title) {
         QLabel* t = new QLabel(title, settings_window);
         t->setObjectName("SectionLabel");
         QFont f("Segoe UI", 11, QFont::DemiBold);
@@ -2207,19 +2296,62 @@ void ThrustStandGUI::customizeExperiment() {
         line->setFixedHeight(1);
         line->setStyleSheet("background-color: rgba(255,255,255,40); border: none;");
         layout->addWidget(line);
+        return t;
+        };
 
+    auto createSectionGrid = [&](const QString& title, int cols) {
+        makeSectionHeader(title);
         QGridLayout* grid = new QGridLayout();
         grid->setHorizontalSpacing(18);
         grid->setVerticalSpacing(10);
-        for (int c = 0; c < 3; ++c) grid->setColumnStretch(c, 1);
+        for (int c = 0; c < cols; ++c) grid->setColumnStretch(c, 1);
         layout->addLayout(grid);
         layout->addSpacing(8);
         return grid;
         };
 
-    QGridLayout* generalGrid = createSection("GENERAL");
-    QGridLayout* thrustGrid = createSection("THRUST & RPM");
-    QGridLayout* timingGrid = createSection("TIMINGS");
+    // 1. GENERAL (3 στήλες)
+    QGridLayout* generalGrid = createSectionGrid("GENERAL", 3);
+
+    // 2. CONTROL & THRUST (4 στήλες)
+    QGridLayout* controlGrid = createSectionGrid("CONTROL & THRUST", 4);
+
+    // 3. ΔΥΝΑΜΙΚΗ ΕΝΟΤΗΤΑ (RPM ή CURRENT)
+    QLabel* targetSectionLabel = makeSectionHeader("RPM PARAMETERS");
+
+    QWidget* rpmPage = new QWidget(settings_window);
+    QVBoxLayout* rpmPageLayout = new QVBoxLayout(rpmPage);
+    rpmPageLayout->setContentsMargins(0, 0, 0, 0);
+    rpmPageLayout->setSpacing(8);
+    QGridLayout* rpmGrid = new QGridLayout();
+    rpmGrid->setHorizontalSpacing(18);
+    rpmGrid->setVerticalSpacing(10);
+    for (int c = 0; c < 3; ++c) rpmGrid->setColumnStretch(c, 1);
+    rpmPageLayout->addLayout(rpmGrid);
+
+    QWidget* currentPage = new QWidget(settings_window);
+    QVBoxLayout* currentPageLayout = new QVBoxLayout(currentPage);
+    currentPageLayout->setContentsMargins(0, 0, 0, 0);
+    currentPageLayout->setSpacing(8);
+    QGridLayout* currentGrid = new QGridLayout();
+    currentGrid->setHorizontalSpacing(18);
+    currentGrid->setVerticalSpacing(10);
+    for (int c = 0; c < 3; ++c) currentGrid->setColumnStretch(c, 1);
+    currentPageLayout->addLayout(currentGrid);
+
+    layout->addWidget(rpmPage);
+    layout->addWidget(currentPage);
+    layout->addSpacing(8);
+
+    // 4. TIMINGS (3 στήλες)
+    QGridLayout* timingGrid = createSectionGrid("TIMINGS", 3);
+
+    QHash<QGridLayout*, int> gridCols;
+    gridCols[generalGrid] = 3;
+    gridCols[controlGrid] = 4;
+    gridCols[rpmGrid] = 3;
+    gridCols[currentGrid] = 3;
+    gridCols[timingGrid] = 3;
 
     QHash<QGridLayout*, int> cellCount;
     auto addCell = [&](QGridLayout* grid, QWidget* label, QWidget* entry) {
@@ -2230,26 +2362,39 @@ void ThrustStandGUI::customizeExperiment() {
         cl->addWidget(label);
         cl->addWidget(entry);
         int n = cellCount[grid]++;
-        grid->addWidget(cell, n / 3, n % 3);
+        int cols = gridCols.value(grid, 3);
+        grid->addWidget(cell, n / cols, n % cols);
         };
 
-    QPushButton* confirmButton = new QPushButton("Confirm Settings", settings_window);
     QHBoxLayout* boundsRow = new QHBoxLayout();
     boundsRow->setSpacing(30);
     boundsRow->addStretch();
 
+    QComboBox* targetModeBox = nullptr;
+
     for (auto& field : experiment_fields) {
 
         if (field.type == SettingsElements::Bool) {
-            QCheckBox* checkBox = new QCheckBox(field.labeltext, settings_window);
-            checkBox->setChecked(*static_cast<bool*>(field.targetVar)); 
+            QString checkText = field.labeltext;
+            if (checkText.endsWith(":")) checkText.chop(1);
+
+            QCheckBox* checkBox = new QCheckBox(checkText, settings_window);
+            checkBox->setChecked(*static_cast<bool*>(field.targetVar));
             checkBox->setCursor(Qt::PointingHandCursor);
-            checkBox->setMinimumHeight(34);
+            checkBox->setMinimumHeight(32);
 
             field.entry = checkBox;
             field.label = nullptr;
 
-            boundsRow->addWidget(checkBox);
+            if (field.labeltext.contains("RPM")) {
+                rpmPageLayout->addWidget(checkBox);
+            }
+            else if (field.labeltext.contains("Current")) {
+                currentPageLayout->addWidget(checkBox);
+            }
+            else {
+                boundsRow->addWidget(checkBox);
+            }
             continue;
         }
 
@@ -2283,11 +2428,11 @@ void ThrustStandGUI::customizeExperiment() {
             field.entry = aoaBox;
         }
         else if (field.labeltext == "Target Mode:") {
-            QComboBox* modeBox = new QComboBox(settings_window);
-            modeBox->setMinimumHeight(40);
-            modeBox->addItems({ "RPM", "Current" });
-            modeBox->setCurrentText(cfg.experiment_target_mode);
-            field.entry = modeBox;
+            targetModeBox = new QComboBox(settings_window);
+            targetModeBox->setMinimumHeight(40);
+            targetModeBox->addItems({ "RPM", "Current" });
+            targetModeBox->setCurrentText(cfg.experiment_target_mode);
+            field.entry = targetModeBox;
         }
         else {
             QLineEdit* lineEdit = new QLineEdit(field.initialValue, settings_window);
@@ -2303,18 +2448,26 @@ void ThrustStandGUI::customizeExperiment() {
             }
             else if (field.type == SettingsElements::Double) {
                 lineEdit->setText(QString::number(*static_cast<double*>(field.targetVar), 'f', 2));
-                lineEdit->setValidator(new QDoubleValidator(lineEdit));
+                auto* v = new QDoubleValidator(lineEdit);
+                v->setLocale(QLocale::c());
+                lineEdit->setValidator(v);
             }
 
             field.entry = lineEdit;
         }
 
-        // Επιλογή ενότητας
-        QGridLayout* target = thrustGrid;
+        // Κατανομή στην αντίστοιχη ενότητα
+        QGridLayout* target = controlGrid;
         if (field.labeltext == "Propeller Name:" ||
             field.labeltext == "Angle Of Attack (deg):" ||
             field.labeltext == "Airspeed (m/sec):") {
             target = generalGrid;
+        }
+        else if (field.labeltext.contains("RPM")) {
+            target = rpmGrid;
+        }
+        else if (field.labeltext.contains("Current")) {
+            target = currentGrid;
         }
         else if (field.labeltext.contains("WaitTime") ||
             field.labeltext.contains("Delay") ||
@@ -2325,10 +2478,24 @@ void ThrustStandGUI::customizeExperiment() {
         addCell(target, field.label, field.entry);
     }
 
+    // Εναλλαγή RPM / Current UI σε πραγματικό χρόνο
+    auto updateModeVisibility = [targetSectionLabel, rpmPage, currentPage](const QString& mode) {
+        bool isCurrent = (mode == "Current");
+        targetSectionLabel->setText(isCurrent ? "CURRENT MODE PARAMETERS" : "RPM MODE PARAMETERS");
+        rpmPage->setVisible(!isCurrent);
+        currentPage->setVisible(isCurrent);
+        };
+
+    updateModeVisibility(cfg.experiment_target_mode);
+    if (targetModeBox) {
+        connect(targetModeBox, &QComboBox::currentTextChanged, settings_window, updateModeVisibility);
+    }
+
     boundsRow->addStretch();
     layout->addLayout(boundsRow);
     layout->addStretch();
 
+    QPushButton* confirmButton = new QPushButton("Confirm Settings", settings_window);
     confirmButton->setObjectName("PrimaryButton");
     confirmButton->setFixedHeight(48);
     confirmButton->setCursor(Qt::PointingHandCursor);
@@ -2348,24 +2515,20 @@ void ThrustStandGUI::customizeExperiment() {
             };
 
         for (auto& field : experiment_fields) {
-            
-
             if (field.type == SettingsElements::Bool) {
                 QCheckBox* new_value_box = qobject_cast<QCheckBox*>(field.entry);
                 *static_cast<bool*>(field.targetVar) = new_value_box ? new_value_box->isChecked() : false;
                 continue;
             }
-
             else if (field.type == SettingsElements::Int) {
-
                 *static_cast<int*>(field.targetVar) = getEntryText(field.labeltext).toInt();
                 continue;
             }
             else if (field.type == SettingsElements::Double) {
                 if (auto* cb = qobject_cast<QComboBox*>(field.entry))
-                    *static_cast<double*>(field.targetVar) = cb->currentText().toDouble();
+                    *static_cast<double*>(field.targetVar) = cb->currentText().replace(",", ".").toDouble();
                 else
-                    *static_cast<double*>(field.targetVar) = getEntryText(field.labeltext).toDouble();
+                    *static_cast<double*>(field.targetVar) = getEntryText(field.labeltext).replace(",", ".").toDouble();
                 continue;
             }
             else if (field.type == SettingsElements::String) {
@@ -2375,15 +2538,12 @@ void ThrustStandGUI::customizeExperiment() {
                 }
                 continue;
             }
-
         }
 
-		if (!cfg.propeller_name.isEmpty() && // we add the propeller name to the list if it's not already there
+        if (!cfg.propeller_name.isEmpty() &&
             !cfg.propeller_list.contains(cfg.propeller_name)) {
-
             cfg.propeller_list.append(cfg.propeller_name);
         }
-
 
         backend_handler->playAudio(backend_handler->audio_click_sfx_volume, "MainClick");
         qDebug() << "New Experiment Begins";
@@ -2393,8 +2553,8 @@ void ThrustStandGUI::customizeExperiment() {
         backend_handler->syncMeasurementsFromConfig();
         this->start_experiment();
 
-        settings_window->close(); 
-        } );
+        settings_window->close();
+        });
 
     settings_window->show();
 }

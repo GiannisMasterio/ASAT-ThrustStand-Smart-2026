@@ -136,7 +136,7 @@ private:
     Containers* instantrpmGUI = nullptr;
     Containers* instantpowerGUI = nullptr;
 
-    QString active_controller_name = "Step Controller";   // fallback
+    QString selected_controller_name = "Step Controller";   // fallback
     QPointer<QLabel> controllerIndicator;
 
     void updateControllerIndicator();

@@ -64,7 +64,9 @@ public:
     MqttConfig mqttcfg;
     ControllerConfig ctrl_cfg;
 
-    Controller* active_controller = nullptr;
+    Controller* selected_controller = nullptr;      // Controller Choosen
+    Controller* experiment_controller = nullptr;  // Αυτό που τρέχει experiment
+
     StepController* step_controller = nullptr;
     PidController* pid_controller = nullptr;
     ADRCController* adrc_controller = nullptr;
@@ -86,7 +88,7 @@ public:
         int totalSamples = 15, int intervalMs = 100);
        
     void registerController(const QString& name, Controller* controller);
-    void setActiveController(const QString& name);
+    void setSelectedController(const QString& name);
 
     void playAudio(int volume, QString audio_tag);
     bool isSoundPlaying(QString audio);
@@ -175,6 +177,8 @@ protected:
     QString mode;
 
 private:
+    int current_setpoint_index = 0;
+
     int in_bounds_elapsed_ms = 0;
     static constexpr int IN_BOUNDS_HOLD_MS = 1200;
 

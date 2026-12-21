@@ -2,8 +2,8 @@
 #define VARSTATE_H
 
 #include <QString>
-#include "constants.h"
-#include "mqttclient.h"
+#include "Constants.h"
+#include "MqttClient.h"
 
 struct TelemetryData {
     double thrust = 0.0;
@@ -13,8 +13,6 @@ struct TelemetryData {
     int throttle = MIN_THROTTLE;
     double power = 0.0;
     double torque = 0.0;
-    double torque_raw1 = 0.0;
-    double torque_raw2 = 0.0;
 };
 
 struct ExperimentConfig {
@@ -46,7 +44,6 @@ struct ExperimentConfig {
     int transition_delay_ms = TRANSITION_DELAY_TIME_MS;
 
     bool first_experiment = true;
-    bool last_experiment = false;
     bool experiment_is_static = false;
     bool log_only_during_experiment = true;
     bool windtunnel_transitioning = false;
@@ -58,23 +55,26 @@ struct ExperimentConfig {
     double max_current = 30.0;
     double current_clemency = 1;
     bool use_max_current_logic = true;
+
+    int initial_step_setpoints = 1; // αυτα τα αρχικα setpoints θα δουλευουνε με step controller
 };
 
 struct CalibrationConfig {
 
     // --- Current ---
-	static constexpr double current_lsb_user_esp = 0.00003688; // Default value for the current LSB used by the ESP32 ADC, in Amperes per bit
+    static constexpr double current_lsb_user_esp = 0.00003688; // Default value for the current LSB used by the ESP32 ADC, in Amperes per bit
     double current_lsb_user_selected = 0.00003688;
     double current_offset = 0.0;
     bool manual_current_calibration = false;
 
-    // --- Thrust (Load Cell: L2) ---
+    // --- Thrust (Load Cell: L2 + L1/L3 cross-talk) ---
     bool manual_thrust_calibration = true;
-    double thrust_calibration_factor = -182.1386;   // steps / gram
-    double tare_thrust_offset = -476535.9;       // raw zero (L2)
+    double thrust_calibration_factor = -182.1386;   // steps / gram (ισοδύναμο με 1 / A2) - anti na brw ton A2 briskw ayto
+    double mat_A1 = 0.0;                            // Cross-talk coefficient για (l1 + l3) σε grams / step
+    double tare_thrust_offset = -476535.9;          // raw zero (L2)
     double direction_sign = 1.0;
     bool enable_thrust_lut = false;
-    std::vector<std::pair<double, double>> thrust_lut = { // Look-Up Table -- gia ECC
+    std::vector<std::pair<double, double>> thrust_lut = { // Look-Up Table -- gia ECC - post process diorthwseis sto thrust
         { 0.0,    0.0 },
         { 346.0,  338.0 },
         { 582.0,  586.0 },
@@ -86,11 +86,12 @@ struct CalibrationConfig {
         { 2509.0, 2488.0 }
     };
 
-    double applyThrustLut(double measured_g) const {
-        if (thrust_lut.size() < 2) return measured_g;
+    double applyThrustLut(double measured_grams) const {
 
-        double sign = (measured_g < 0.0) ? -1.0 : 1.0;
-        double x = std::abs(measured_g);
+        if (thrust_lut.size() < 2) return measured_grams;
+
+        double sign = (measured_grams < 0.0) ? -1.0 : 1.0;
+        double x = std::abs(measured_grams);
 
         if (x <= thrust_lut.front().first)
             return sign * thrust_lut.front().second;
@@ -110,24 +111,33 @@ struct CalibrationConfig {
         return sign * (p1.second + slope * (x - p1.first));
     }
 
-    // --- Torque (Load Cells: L1 & L3) ---
+    // --- Torque (Load Cells: L1 & L3 + L2 cross-talk) ---
     bool manual_torque_calibration = true;
-    double tare_l1 = -225735.5;                        // raw zero (L1)
-    double tare_l3 = -175569.7;                        // raw zero (L3)
-    double geom_a_cm = 2;                      // Απόσταση κέντρου άξονα από L1/L3 (cm)
-    double geom_l_cm = 10.0;                      // Μήκος βραχίονα βαθμονόμησης (cm)
-    double mat_B1 = 0.00000171;          // Συντελεστής για (K*l1 + l3)
-    double mat_B2 = -0.00000013;          // Συντελεστής για l2 (raw thrust)
+    double tare_l1 = -225735.5;                     // raw zero (L1)
+    double tare_l3 = -175569.7;                     // raw zero (L3)
+    double geom_a_cm = 2.0;                         // Απόσταση κέντρου άξονα από L1/L3 (cm)
+    double geom_l_cm = 10.0;                        // Μήκος βραχίονα βαθμονόμησης (cm)
+    double mat_B1 = 0.00000171;                     // Συντελεστής για (K*l1 + l3)
+    double mat_B2 = -0.00000013;                    // Συντελεστής για l2 (raw thrust)
     double torque_direction_sign = 1.0;
 
+    // --- Last Raw Readings ---
     double last_raw_l1 = 0.0;
-    double last_raw_thrust = 0.0; // L2
+    double last_raw_thrust = 0.0;                   // L2
     double last_raw_l3 = 0.0;
 
+    // --- Cross-Talk Reference Measurements ---
     bool has_thrust_ref = true;
     double ref_T_l1 = 0.0;
     double ref_T_l2 = -199693.2;
     double ref_T_l3 = -15181.4;
+    double ref_T_grams = 1096.38;                   // [ΝΕΟ] Βάρος (g) του ref_T (από -199693.2 / -182.1386)
+
+    bool has_torque_ref = false;                    // [ΝΕΟ] Για να υπολογίζεται το cross-talk με όποια σειρά κι αν γίνει το calibration
+    double ref_Q_l1 = 0.0;                          // [ΝΕΟ]
+    double ref_Q_l2 = 0.0;                          // [ΝΕΟ]
+    double ref_Q_l3 = 0.0;                          // [ΝΕΟ]
+    double ref_Q_Nm = 0.0;                          // [ΝΕΟ]
 
     // --- Physics ---
     double gravity = 9.81;
@@ -148,8 +158,8 @@ struct ControllerConfig {
 
     // ADRC Controller
     double b0 = 10.0;
-    double wc = 5.0;
-    double wo = 20.0;
+    double wc = 1.5;
+    double wo = 5.0;
 };
 
 struct MqttConfig {
