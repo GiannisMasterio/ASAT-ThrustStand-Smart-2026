@@ -131,13 +131,13 @@ struct CalibrationConfig {
     double ref_T_l1 = 0.0;
     double ref_T_l2 = -199693.2;
     double ref_T_l3 = -15181.4;
-    double ref_T_grams = 1096.38;                   // [ΝΕΟ] Βάρος (g) του ref_T (από -199693.2 / -182.1386)
+    double ref_T_grams = 1096.38;                   // Βάρος (g) του ref_T (από -199693.2 / -182.1386)
 
-    bool has_torque_ref = false;                    // [ΝΕΟ] Για να υπολογίζεται το cross-talk με όποια σειρά κι αν γίνει το calibration
-    double ref_Q_l1 = 0.0;                          // [ΝΕΟ]
-    double ref_Q_l2 = 0.0;                          // [ΝΕΟ]
-    double ref_Q_l3 = 0.0;                          // [ΝΕΟ]
-    double ref_Q_Nm = 0.0;                          // [ΝΕΟ]
+    bool has_torque_ref = false;                    //  Για να υπολογίζεται το cross-talk με όποια σειρά κι αν γίνει το calibration
+    double ref_Q_l1 = 0.0;                          
+    double ref_Q_l2 = 0.0;                          
+    double ref_Q_l3 = 0.0;                          
+    double ref_Q_Nm = 0.0;                          
 
     // --- Physics ---
     double gravity = 9.81;
@@ -149,11 +149,10 @@ struct ControllerConfig {
     int throttle_step = INCREASE_THROTTLE_STEP;
 
     // PID Controller
-    double Kp = 0.5;
-    double Ki = 0.05;
-    double Kd = 0.01;
+    double Kp = 0.0261;
+    double Ki = 0.0258;
+    double Kd = 0.000;
     double initial_i_term = 0.0;
-    double clamping_authority = 0.3;
     int anti_windup_technique = 0; // 0: IntegralClamping, 1: ConditionalIntegration, 2: SimpleTaring
 
     // ADRC Controller
