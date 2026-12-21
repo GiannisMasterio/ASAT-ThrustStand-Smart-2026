@@ -1773,7 +1773,6 @@ void ThrustStandGUI::setupSettingsFields() {
         { "Kp:", "", "Proportional Gain", true, &ctrl.Kp, SettingsElements::Double },
         { "Ki:", "", "Integral Gain", true, &ctrl.Ki, SettingsElements::Double },
         { "Kd:", "", "Derivative Gain", true, &ctrl.Kd, SettingsElements::Double },
-        { "Clamping Authority:", "", "0.0 - 1.0", true, &ctrl.clamping_authority, SettingsElements::Double },
 
         // --- ADRC CONTROLLER ---
         { "ADRC: b0 (Gain):", "", "System Gain", true, &ctrl.b0, SettingsElements::Double },
