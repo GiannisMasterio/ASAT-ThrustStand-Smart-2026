@@ -770,7 +770,7 @@ void ThrustStandGUI::calibrate_parameters_window() {
 
     mainLayout->addWidget(makeSectionLabel("THRUST TARE OFFSET AT 0g (L2 RAW)"));
     QHBoxLayout* thrustTareRow = new QHBoxLayout();
-    QLineEdit* editTareNewtonOffset = makeNumberField(cal.tare_newton_offset, 1);
+    QLineEdit* editTareNewtonOffset = makeNumberField(cal.tare_thrust_offset, 1);
     QPushButton* btnTareThrust = makeActionBtn("Tare Thrust (0g)");
     thrustTareRow->addWidget(editTareNewtonOffset, 2);
     thrustTareRow->addWidget(btnTareThrust, 1);
@@ -1002,9 +1002,9 @@ void ThrustStandGUI::calibrate_parameters_window() {
 
     // CALLBACKS & SAMPLING
     auto tareT = std::make_shared<std::array<double, 3>>(
-        std::array<double, 3>{cal.tare_l1, cal.tare_newton_offset, cal.tare_l3});
+        std::array<double, 3>{cal.tare_l1, cal.tare_thrust_offset, cal.tare_l3});
     auto tareQ = std::make_shared<std::array<double, 3>>(
-        std::array<double, 3>{cal.tare_l1, cal.tare_newton_offset, cal.tare_l3});
+        std::array<double, 3>{cal.tare_l1, cal.tare_thrust_offset, cal.tare_l3});
 
     auto setCalButtonsEnabled = [btnTareThrust, btnCalThrust, btnTareTorque, btnCalTorque, btnConfirm](bool enabled) {
         btnTareThrust->setEnabled(enabled);
@@ -1194,7 +1194,7 @@ void ThrustStandGUI::calibrate_parameters_window() {
                 (cal.thrust_calibration_factor != next_thrust_factor && next_thrust_factor != 0) ||
                 cal.direction_sign != next_direction ||
                 cal.tare_l1 != next_tare_l1 ||
-                cal.tare_newton_offset != next_tare_thrust ||
+                cal.tare_thrust_offset != next_tare_thrust ||
                 cal.tare_l3 != next_tare_l3 ||
                 cal.manual_torque_calibration != next_manual_torque ||
                 cal.geom_a_cm != next_geom_a ||
@@ -1210,7 +1210,7 @@ void ThrustStandGUI::calibrate_parameters_window() {
             if (next_thrust_factor != 0) cal.thrust_calibration_factor = next_thrust_factor;
             cal.direction_sign = next_direction;
             cal.tare_l1 = next_tare_l1;
-            cal.tare_newton_offset = next_tare_thrust;
+            cal.tare_thrust_offset = next_tare_thrust;
             cal.tare_l3 = next_tare_l3;
             cal.manual_torque_calibration = next_manual_torque;
             cal.geom_a_cm = next_geom_a;
@@ -1667,7 +1667,7 @@ void ThrustStandGUI::setupSettingsFields() {
         { "Torque Direction Sign:", "", "", true, &cal.torque_direction_sign, SettingsElements::Double },
         // Tare & Factors
         { "Thrust Cal Factor:", "", "", true, &cal.thrust_calibration_factor, SettingsElements::Double },
-        { "Thrust Tare (RAW):", "", "", true, &cal.tare_newton_offset, SettingsElements::Double },
+        { "Thrust Tare (RAW):", "", "", true, &cal.tare_thrust_offset, SettingsElements::Double },
         { "Direction Sign:", "", "", true, &cal.direction_sign, SettingsElements::Double },
         { "Torque Tare L1 (RAW):", "", "", true, &cal.tare_l1, SettingsElements::Double },
         { "Torque Tare L3 (RAW):", "", "", true, &cal.tare_l3, SettingsElements::Double },

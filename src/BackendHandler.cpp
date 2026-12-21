@@ -104,50 +104,23 @@ void BackendHandler::receiveTelemetry(const QString& data, QString source) {
 
     if (source != selected_data_source) return;
 
-    if (selected_data_source == "MQTT") {
+    QString cleanData = data.trimmed().replace(" ", "");
+    QMap<QString, double> value_keeper;
+    QStringList parts = cleanData.split(",");
 
-        QString cleanData = data.trimmed().replace(" ", "");
-        QMap<QString, double> value_keeper;
-        QStringList parts = cleanData.split(",");
-
-        for (const QString& part : parts) {
-            QStringList pair = part.split(":");
-            if (pair.size() == 2) {
-                bool ok;
-                double val = pair[1].toDouble(&ok);
-                if (ok) {
-                    value_keeper[pair[0]] = val;
-                }
+    for (const QString& part : parts) {
+        QStringList pair = part.split(":");
+        if (pair.size() == 2) {
+            bool ok;
+            double val = pair[1].toDouble(&ok);
+            if (ok) {
+                value_keeper[pair[0]] = val;
             }
         }
-        updateTelemetry(value_keeper);
     }
 
-    else {
-        QString cleanData = data.trimmed();
-        cleanData.replace("V = ", "V:");
-        cleanData.replace("I = ", "I:");
-        cleanData.replace(" V,", ",");
-        cleanData.replace(" A,", ",");
-        cleanData.replace(" ", "");
-
-        QMap<QString, double> value_keeper;
-        QStringList parts = cleanData.split(",");
-
-        for (const QString& part : parts) {
-            QStringList pair = part.split(":");
-            if (pair.size() >= 2) {
-                bool ok;
-                double val = QLocale::c().toDouble(pair[1], &ok);
-                if (ok) {
-                    value_keeper[pair[0]] = val;
-                }
-            }
-        }
-
-        if (!value_keeper.isEmpty()) {
-            updateTelemetry(value_keeper);
-        }
+    if (!value_keeper.isEmpty()) {
+        updateTelemetry(value_keeper);
     }
 
     bool previous_write_status = write_logs;
@@ -226,7 +199,7 @@ double BackendHandler::calibrate_thrust(double raw_thrust) {
         return raw_thrust;
     }
 
-    double raw_net = raw_thrust - cal.tare_newton_offset;
+    double raw_net = raw_thrust - cal.tare_thrust_offset;
 
     double grams = raw_net / cal.thrust_calibration_factor;
 
@@ -248,7 +221,7 @@ double BackendHandler::calibrate_torque(double raw_l1, double raw_l3) {
     }
 
     double l1 = raw_l1 - cal.tare_l1;
-    double l2 = cal.last_raw_thrust - cal.tare_newton_offset; // Παίρνει το τρέχον raw thrust
+    double l2 = cal.last_raw_thrust - cal.tare_thrust_offset; // Παίρνει το τρέχον raw thrust
     double l3 = raw_l3 - cal.tare_l3;
 
     double K = (cal.geom_l_cm - cal.geom_a_cm) / (cal.geom_l_cm + cal.geom_a_cm);
@@ -256,8 +229,7 @@ double BackendHandler::calibrate_torque(double raw_l1, double raw_l3) {
     return cal.torque_direction_sign * (cal.mat_B1 * (K * l1 + l3) + cal.mat_B2 * l2);
 }
 
-void BackendHandler::startSamplingforTorque(
-    const QString& samplingName, std::function<void(std::array<double, 3>)> onComplete, std::function<void(const QString&)> onError, int totalSamples, int intervalMs)
+void BackendHandler::startSamplingforTorque(const QString& samplingName, std::function<void(std::array<double, 3>)> onComplete, std::function<void(const QString&)> onError, int totalSamples, int intervalMs)
    
 {
     if (is_sampling) {
@@ -315,6 +287,7 @@ void BackendHandler::startSamplingforTorque(
 }
 
 // LOGGING FUNCTIONS
+
 QString BackendHandler::getCurrentLogFilePath() const {
     QString dirPath = log_directory;
     if (dirPath.isEmpty() || !QFileInfo(dirPath).isAbsolute()) {
@@ -638,7 +611,6 @@ void BackendHandler::handleAutoMode() {
     double upper_bound = target_rpm + cfg.rpm_clemency;
 
     if (active_controller) {
-            
             active_controller->set_new_bounds(lower_bound, upper_bound);
             int new_throttle = active_controller->update(target_rpm, tel.rpm, tel.throttle, dt_sec);
             if (new_throttle >= cfg.min_throttle && new_throttle <= cfg.max_throttle) {
@@ -657,10 +629,6 @@ void BackendHandler::applySliderControlValue(int value) {
         target_rpm = static_cast<double>(value);
     }
 }
-
-// -------------------------------------------------------
-
-
 double BackendHandler::getThrottlePercentage(int current_throttle) {
 
     if (cfg.max_throttle <= cfg.min_throttle)
@@ -794,7 +762,7 @@ void BackendHandler::execute_experiment() {
         else   in_bounds_elapsed_ms = 0;
 
         if (tel.throttle >= cfg.max_throttle) max_throttle_elapsed_ms += dt_ms;
-        else                                  max_throttle_elapsed_ms = 0;
+        else   max_throttle_elapsed_ms = 0;
 
         bool settled_in_bounds = (in_bounds_elapsed_ms >= IN_BOUNDS_HOLD_MS);
         bool saturated_at_max = (max_throttle_elapsed_ms >= MAX_THROTTLE_HOLD_MS);

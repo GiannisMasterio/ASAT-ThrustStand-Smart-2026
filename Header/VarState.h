@@ -70,9 +70,9 @@ struct CalibrationConfig {
 
     // --- Thrust (Load Cell: L2) ---
     bool manual_thrust_calibration = true;
-    double thrust_calibration_factor = -187.1386;   // steps / gram
-    double tare_newton_offset = -476535.9;       // raw zero (L2)
-    double direction_sign = -1.0;
+    double thrust_calibration_factor = -182.1386;   // steps / gram
+    double tare_thrust_offset = -476535.9;       // raw zero (L2)
+    double direction_sign = 1.0;
     bool enable_thrust_lut = false;
     std::vector<std::pair<double, double>> thrust_lut = { // Look-Up Table -- gia ECC
         { 0.0,    0.0 },
