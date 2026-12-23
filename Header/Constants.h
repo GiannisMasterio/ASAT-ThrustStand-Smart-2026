@@ -2,12 +2,18 @@
 #ifndef CONSTANTS_H
 #define CONSTANTS_H
 
-#include <QString>
 #include <QMap>
 #include <QIcon>
 #include <QPair>
 #include <QDir>
 #include <QVector>
+
+// αυτο ειναι για να προσθεσω versions στο προγραμμα και update system
+namespace AppConfig {
+    inline const QString VERSION = "1.0.0";
+    inline const QString GITHUB_LATEST_RELEASE_URL =
+        "https://github.com/GiannisMasterio/ASAT-ThrustStand-Smart-2026";
+}
 
 constexpr const char* INITIAL_RESOLUTION = "1920x1080";
 const int INITIAL_RESOLUTION_ARR[2] = { 1920, 1080 };
