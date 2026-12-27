@@ -12,6 +12,7 @@
 #include "qcustomplot.h"
 #include "PropellerWindow.h"
 #include "BatteryWidget.h"
+#include "UpdateManager.h"
 
 class BackendHandler;
 class Containers;
@@ -41,7 +42,6 @@ struct GraphDataPoint {
     double value;
 };
 
-
 enum IconType { Mode, Scene, Logging, EscapeExperiment, Propeller, Tuning, StopMotor, Status, Calibration, Settings, Save };
 
 class ThrustStandGUI : public QMainWindow
@@ -61,6 +61,7 @@ private slots:
     void graphicUpdates();
 
     void create_approve_window();
+    void create_updater_window(const QString& newVersion, const QString& downloadUrl, UpdateManager* updater);
 
     void escapeExperiment();
     void changeFunctionMode();
@@ -95,6 +96,7 @@ private:
     QString second_icon_path = GRAPHICONPATH;
 
     QPointer<QWidget> approve_window;
+    QPointer<QWidget> updater_window;
 
     QPushButton* thirdIconButton = nullptr;
     QString third_icon_path = EXPERIMENT_NOT_RUNNING_ICONPATH;

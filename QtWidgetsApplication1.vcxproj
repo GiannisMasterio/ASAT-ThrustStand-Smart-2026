@@ -38,12 +38,12 @@
   </ImportGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|x64'" Label="QtSettings">
     <QtInstall>qt</QtInstall>
-    <QtModules>core;gui;widgets;serialport;printsupport;multimedia</QtModules>
+    <QtModules>core;gui;network;widgets;multimedia;printsupport;serialport;serialport;printsupport;multimedia</QtModules>
     <QtBuildConfig>debug</QtBuildConfig>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Release|x64'" Label="QtSettings">
     <QtInstall>qt</QtInstall>
-    <QtModules>core;gui;widgets;printsupport;serialport;multimedia</QtModules>
+    <QtModules>core;gui;network;widgets;multimedia;printsupport;serialport;printsupport;serialport;multimedia</QtModules>
     <QtBuildConfig>release</QtBuildConfig>
   </PropertyGroup>
   <Target Name="QtMsBuildNotFound" BeforeTargets="CustomBuild;ClCompile" Condition="!Exists('$(QtMsBuild)\qt.targets') or !Exists('$(QtMsBuild)\qt.props')">
@@ -123,6 +123,7 @@ Qt6Mqtt.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="src\UpdateManager.cpp" />
     <QtMoc Include="Header\ThrustStandGUI.h" />
     <ClCompile Include="src\Containers.cpp" />
     <ClCompile Include="src\GraphContainer.cpp" />
@@ -144,6 +145,7 @@ Qt6Mqtt.lib;%(AdditionalDependencies)</AdditionalDependencies>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Header\ContainerGraphics.h" />
+    <QtMoc Include="Header\UpdateManager.h" />
     <ClInclude Include="Header\VarState.h" />
     <QtMoc Include="Header\AudioHandler.h">
       <Command Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">"$(QtMsBuild)\qt_vars.target" "$(QtMsBuild)\qt_moc.target"</Command>

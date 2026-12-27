@@ -22,12 +22,21 @@ ThrustStandGUI::ThrustStandGUI(QWidget* parent) : QMainWindow(parent)
 
     createMainScene();
 
+    // sender - signal - receiver - pointer se function poy kalei o receiver 
     connect(backend_handler, &BackendHandler::telemetryUpdated, this, &ThrustStandGUI::updateBottomToolbar);
-    connect(backend_handler, &BackendHandler::loggingStateChanged, this, [this](bool) { this->updateBottomToolbar(); });
+    connect(backend_handler, &BackendHandler::loggingStateChanged, this, [this](bool) { this->updateBottomToolbar(); }); // to bool sto lambda pernietai apto signal
     connect(backend_handler, &BackendHandler::armedStateChanged, this, &ThrustStandGUI::updateArmedState);
     connect(backend_handler, &BackendHandler::experimentFinished, this, &ThrustStandGUI::onExperimentFinished);
     connect(backend_handler, &BackendHandler::requestSliderWindow, this, &ThrustStandGUI::open_slider_window);
     connect(graphic_timer, &QTimer::timeout, this, &ThrustStandGUI::graphicUpdates);
+
+    auto* updater = new UpdateManager(this);
+
+    connect(updater, &UpdateManager::updateAvailable, this, [this, updater](const QString& ver, const QString& url) {
+        // efoson yparxei update tha ginetai kapoio event
+        create_updater_window(ver, url, updater);
+    });
+    updater->checkForUpdates();
 }
 
 ThrustStandGUI::~ThrustStandGUI()
@@ -1312,7 +1321,6 @@ void ThrustStandGUI::calibrate_parameters_window() {
     cal_window->show();
 }
 
-
 void ThrustStandGUI::tune_controller_window() {
     QWidget* tune_controller_window = new QWidget(nullptr, Qt::Window);
     tune_controller_window->setObjectName("ModernDialog");
@@ -2581,6 +2589,95 @@ void ThrustStandGUI::onExperimentFinished() {
     backend_handler->experiment_running = false;
     this->updateBottomToolbar();
     if (backend_handler->get_function_mode() == "Experiment") customizeExperiment();
+}
+
+void ThrustStandGUI::create_updater_window(const QString& newVersion, const QString& downloadUrl, UpdateManager* updater) {
+    if (updater_window) {
+        updater_window->raise();
+        return;
+    }
+
+    updater_window = new QWidget(nullptr, Qt::Window);
+    updater_window->setObjectName("ModernDialog");
+    updater_window->setWindowTitle("Software Update");
+    updater_window->setMinimumSize(420, 240);
+    updater_window->setWindowModality(Qt::ApplicationModal);
+    updater_window->setAttribute(Qt::WA_DeleteOnClose);
+    updater_window->setAttribute(Qt::WA_StyledBackground, true);
+    updater_window->setWindowIcon(QIcon(ICONPATH));
+    updater_window->setStyleSheet(DIALOG_STYLE);
+
+    QVBoxLayout* layout = new QVBoxLayout(updater_window);
+    layout->setContentsMargins(32, 28, 32, 28);
+    layout->setSpacing(12);
+
+    // Τίτλος
+    QLabel* header = new QLabel("UPDATE AVAILABLE", updater_window);
+    header->setObjectName("DialogHeader");
+    QFont hf("Segoe UI", 15, QFont::DemiBold);
+    hf.setLetterSpacing(QFont::AbsoluteSpacing, 3);
+    header->setFont(hf);
+    header->setAlignment(Qt::AlignCenter);
+    layout->addWidget(header);
+
+    // Υπότιτλος με την έκδοση
+    QLabel* infoLabel = new QLabel(
+        QString("Version v%1 is available.\nDownload and restart ThrustStandGUI now?").arg(newVersion),
+        updater_window
+    );
+    infoLabel->setAlignment(Qt::AlignCenter);
+    layout->addWidget(infoLabel);
+    layout->addSpacing(8);
+
+    // Μπάρα προόδου (κρυφή μέχρι να πατηθεί το Update)
+    QProgressBar* progressBar = new QProgressBar(updater_window);
+    progressBar->setRange(0, 100);
+    progressBar->setValue(0);
+    progressBar->setVisible(false);
+    layout->addWidget(progressBar);
+
+    // Κουμπιά Update & Later
+    QHBoxLayout* btnLayout = new QHBoxLayout();
+    btnLayout->setSpacing(12);
+
+    QPushButton* laterButton = new QPushButton("Later", updater_window);
+    laterButton->setFixedHeight(46);
+    laterButton->setCursor(Qt::PointingHandCursor);
+
+    QPushButton* updateButton = new QPushButton("Update Now", updater_window);
+    updateButton->setObjectName("PrimaryButton");
+    updateButton->setFixedHeight(46);
+    updateButton->setCursor(Qt::PointingHandCursor);
+
+    btnLayout->addWidget(laterButton);
+    btnLayout->addWidget(updateButton);
+    layout->addLayout(btnLayout);
+
+    // Κουμπί Later -> κλείνει το παράθυρο
+    connect(laterButton, &QPushButton::clicked, this, [this]() {
+        backend_handler->playAudio(backend_handler->audio_click_sfx_volume, "MainClick");
+        if (updater_window) updater_window->close();
+        });
+
+    // Κουμπί Update Now -> ξεκινάει το κατέβασμα
+    connect(updateButton, &QPushButton::clicked, this, [this, updater, downloadUrl, updateButton, laterButton, infoLabel, progressBar]() {
+        backend_handler->playAudio(backend_handler->audio_click_sfx_volume, "MainClick");
+
+        updateButton->setEnabled(false);
+        laterButton->setEnabled(false);
+        infoLabel->setText("Downloading update... Please wait.");
+        progressBar->setVisible(true);
+
+        connect(updater, &UpdateManager::downloadProgress, progressBar, [progressBar](qint64 rec, qint64 total) {
+            if (total > 0) {
+                progressBar->setValue(static_cast<int>((rec * 100) / total));
+            }
+            });
+
+        updater->downloadAndInstall(downloadUrl);
+        });
+
+    updater_window->show();
 }
 
 void ThrustStandGUI::create_approve_window() {

@@ -3,7 +3,7 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QFile>
-
+#include "UpdateManager.h"
 class UpdateManager : public QObject {
     Q_OBJECT
 public:
