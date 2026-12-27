@@ -31,6 +31,9 @@ ThrustStandGUI::ThrustStandGUI(QWidget* parent) : QMainWindow(parent)
     connect(graphic_timer, &QTimer::timeout, this, &ThrustStandGUI::graphicUpdates);
 
     auto* updater = new UpdateManager(this);
+    connect(updater, &UpdateManager::errorOccurred, this, [this](const QString& err) {
+        QMessageBox::warning(this, "Updater Error", err);
+        });
 
     connect(updater, &UpdateManager::updateAvailable, this, [this, updater](const QString& ver, const QString& url) {
         // efoson yparxei update tha ginetai kapoio event
