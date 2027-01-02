@@ -10,7 +10,7 @@
 
 // αυτο ειναι για να προσθεσω versions στο προγραμμα και update system
 namespace AppConfig {
-    inline const QString VERSION = "1.0.2";
+    inline const QString VERSION = "1.0.3";
     inline const QString GITHUB_LATEST_RELEASE_URL = "https://api.github.com/repos/GiannisMasterio/ASAT-ThrustStand-Smart-2026/releases/latest";
 }
 
