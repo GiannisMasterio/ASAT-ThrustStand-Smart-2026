@@ -605,19 +605,23 @@ void BackendHandler::manualToggleBasicMode(int state) {
 }
 
 void BackendHandler::handleAutoMode() {
+    
 
-    double dt_sec = (basic_auto_timer && basic_auto_timer->interval() > 0 ? basic_auto_timer->interval() : 100) / 1000.0;
+    double dt_sec = (basic_auto_timer && basic_auto_timer->interval() > 0
+        ? basic_auto_timer->interval() : 100) / 1000.0;
 
-    double lower_bound = target_rpm - cfg.rpm_clemency;
-    double upper_bound = target_rpm + cfg.rpm_clemency;
+    bool isCurrent = (tuning_target_mode == "Current");
+    double setpoint = isCurrent ? target_current : target_rpm;
+    double measured = isCurrent ? tel.current : tel.rpm;
+    double clemency = isCurrent ? cfg.current_clemency : static_cast<double>(cfg.rpm_clemency);
 
     if (selected_controller) {
-            selected_controller->set_new_bounds(lower_bound, upper_bound);
-            int new_throttle = selected_controller->update(target_rpm, tel.rpm, tel.throttle, dt_sec);
-            if (new_throttle >= cfg.min_throttle && new_throttle <= cfg.max_throttle) {
-                sendThrottle(new_throttle);
-            }
-   }
+        selected_controller->set_new_bounds(setpoint - clemency, setpoint + clemency);
+        int new_throttle = selected_controller->update(setpoint, measured, tel.throttle, dt_sec);
+        if (new_throttle >= cfg.min_throttle && new_throttle <= cfg.max_throttle) {
+            sendThrottle(new_throttle);
+        }
+    }
 }
 
 void BackendHandler::applySliderControlValue(int value) {
@@ -970,5 +974,68 @@ void BackendHandler::resetExperiment() {
     if (selected_measurement) {
         selected_measurement->setpoint = 0.0;
         selected_measurement->target_value_reached = false;
+    }
+}
+
+QString BackendHandler::getPresetsFilePath() const {
+    QFileInfo fi(save_file_path);
+    QString dir = fi.absolutePath();
+    if (dir.isEmpty()) dir = QCoreApplication::applicationDirPath();
+    return QDir(dir).filePath("controller_presets.json");
+}
+
+bool BackendHandler::savePresetsToFile() const {
+    QJsonArray arr;
+    for (const auto& preset : controller_presets) {
+        arr.append(preset.toJson());
+    }
+    QFile file(getPresetsFilePath());
+    if (!file.open(QIODevice::WriteOnly)) {
+        qWarning() << "Failed to save presets to" << getPresetsFilePath();
+        return false;
+    }
+    file.write(QJsonDocument(arr).toJson(QJsonDocument::Indented));
+    return true;
+}
+
+bool BackendHandler::loadPresetsFromFile() {
+    QFile file(getPresetsFilePath());
+    if (!file.exists() || !file.open(QIODevice::ReadOnly)) return false;
+
+    QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+    if (!doc.isArray()) return false;
+
+    controller_presets.clear();
+    for (const QJsonValue& val : doc.array()) {
+        ControllerPreset p = ControllerPreset::fromJson(val.toObject());
+        if (!p.name.isEmpty()) controller_presets.insert(p.name, p);
+    }
+    return true;
+}
+
+void BackendHandler::startLiveTuning(const QString& targetMode, double setpoint) {
+    if (experiment_running) return; // Δεν παρεμβαίνουμε σε ενεργό experiment
+
+    tuning_target_mode = targetMode;
+    if (targetMode == "Current") target_current = std::clamp(setpoint, 0.0, cfg.max_current);
+    else                         target_rpm = std::clamp(setpoint, 0.0, static_cast<double>(cfg.max_rpm));
+
+    if (mode != "AUTO") {
+        mode = "AUTO";
+        if (selected_controller) selected_controller->reset();
+        emit modeChanged(mode);
+    }
+    if (basic_auto_timer && !basic_auto_timer->isActive()) {
+        basic_auto_timer->start();
+    }
+}
+
+void BackendHandler::stopLiveTuning() {
+    if (basic_auto_timer) basic_auto_timer->stop();
+    sendThrottle(cfg.min_throttle);
+    if (selected_controller) selected_controller->reset();
+    if (mode != "MANUAL") {
+        mode = "MANUAL";
+        emit modeChanged(mode);
     }
 }

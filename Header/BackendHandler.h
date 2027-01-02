@@ -9,6 +9,40 @@
 #include "VarState.h"
 #include <QRegularExpression>
 
+#include <QJsonObject>
+#include <QJsonArray>
+#include <QJsonDocument>
+
+struct ControllerPreset {
+    QString name;             // π.χ. "RPM - 12in Prop"
+    QString controller_type;  // "PID Controller", "ADRC Controller", "Step Controller"
+    QString measurement_type; // "RPM" ή "Current"
+    QMap<QString, double> params;
+
+    QJsonObject toJson() const {
+        QJsonObject obj;
+        obj["name"] = name;
+        obj["controller_type"] = controller_type;
+        obj["measurement_type"] = measurement_type;
+        QJsonObject pObj;
+        for (auto it = params.constBegin(); it != params.constEnd(); ++it)
+            pObj[it.key()] = it.value();
+        obj["params"] = pObj;
+        return obj;
+    }
+
+    static ControllerPreset fromJson(const QJsonObject& obj) {
+        ControllerPreset p;
+        p.name = obj["name"].toString();
+        p.controller_type = obj["controller_type"].toString();
+        p.measurement_type = obj["measurement_type"].toString("RPM");
+        QJsonObject pObj = obj["params"].toObject();
+        for (auto it = pObj.constBegin(); it != pObj.constEnd(); ++it)
+            p.params.insert(it.key(), it.value().toDouble());
+        return p;
+    }
+};
+
 struct LogEntry {
     double timeInSeconds = 0.0;
     double thrust = 0.0, voltage = 0.0, current = 0.0, rpm = 0.0;
@@ -76,6 +110,20 @@ public:
     MeasurementValue current_measurement;
 
     AudioHandler* audio_handler = nullptr;
+
+    QMap<QString, ControllerPreset> controller_presets;
+    QString active_preset_name;
+
+    // Για live tuning σε RPM ή Current (εκτός experiment)
+    QString tuning_target_mode = "RPM";   // "RPM" ή "Current"
+    double target_current = 0.0;
+
+    QString getPresetsFilePath() const;
+    bool savePresetsToFile() const;
+    bool loadPresetsFromFile();
+
+    void startLiveTuning(const QString& targetMode, double setpoint);
+    void stopLiveTuning();
 
     QMap<QString, Controller*> registered_controllers; 
 

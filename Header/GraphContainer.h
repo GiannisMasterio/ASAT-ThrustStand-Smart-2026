@@ -23,6 +23,14 @@ public:
 
     QCustomPlot* getPlot() { return customPlot; }
 
+    void configureTuningPlot(const QString& primaryName, const QString& secondaryName,
+        const QColor& secondaryColor = QColor("#fbbf24"),
+        bool showClemencyBand = false);
+    void addTuningDataPoint(double time, double primaryVal, double secondaryVal,
+        double clemency = 0.0, double windowSec = 15.0);
+    void clearData();
+    void setUnit(const QString& unit);
+
 private:
     QCustomPlot* customPlot;
     QLabel* titleLabel;

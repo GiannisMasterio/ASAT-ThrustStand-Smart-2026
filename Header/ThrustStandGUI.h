@@ -5,11 +5,11 @@
 #include <QTimer>
 #include <QElapsedTimer>
 #include <QFrame>
-#include "constants.h"
+#include "Constants.h"
 #include "VarState.h"
 #include "containers.h"
 #include "graphcontainer.h"
-#include "qcustomplot.h"
+#include "QCustomPlot.h"
 #include "PropellerWindow.h"
 #include "BatteryWidget.h"
 #include "UpdateManager.h"
@@ -74,6 +74,9 @@ private slots:
     void onExperimentFinished();
 
 private:
+    QPointer<QWidget> tuning_window;
+
+    void applyPresetByName(const QString& presetName);
 
     QVector<double> timeHistory, thrustHistory, rpmHistory, voltageHistory, currentHistory, powerHistory, throttleHistory;
        

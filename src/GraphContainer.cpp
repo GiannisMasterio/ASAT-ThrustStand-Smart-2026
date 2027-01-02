@@ -167,3 +167,82 @@ void GraphContainer::addSecondaryData(const QVector<double>& x, const QVector<do
     customPlot->yAxis->scaleRange(1.1, customPlot->yAxis->range().center());
     customPlot->replot();
 }
+
+void GraphContainer::configureTuningPlot(const QString& primaryName,
+    const QString& secondaryName,
+    const QColor& secondaryColor,
+    bool showClemencyBand) {
+    if (!customPlot) return;
+
+    customPlot->graph(0)->setName(primaryName);
+
+    // Graph 1: Setpoint (ή Error στο κάτω διάγραμμα)
+    while (customPlot->graphCount() < 2) customPlot->addGraph();
+    customPlot->graph(1)->setName(secondaryName);
+    customPlot->graph(1)->setPen(QPen(secondaryColor, 2.2, Qt::DashLine));
+    customPlot->graph(1)->setBrush(Qt::NoBrush);
+
+    // Graph 2 & 3 (προαιρετικά): Upper / Lower Clemency Band
+    if (showClemencyBand) {
+        while (customPlot->graphCount() < 4) customPlot->addGraph();
+
+        QPen bandPen(QColor(251, 191, 36, 90), 1.0, Qt::DotLine);
+        customPlot->graph(2)->setPen(bandPen);
+        customPlot->graph(2)->setBrush(QBrush(QColor(251, 191, 36, 22)));
+        customPlot->graph(2)->setChannelFillGraph(customPlot->graph(3));
+        customPlot->graph(2)->removeFromLegend();
+
+        customPlot->graph(3)->setPen(bandPen);
+        customPlot->graph(3)->setBrush(Qt::NoBrush);
+        customPlot->graph(3)->removeFromLegend();
+    }
+
+    customPlot->legend->setVisible(true);
+    customPlot->legend->setBrush(QColor(15, 23, 42, 170));
+    customPlot->legend->setBorderPen(QPen(QColor(255, 255, 255, 40), 1));
+    customPlot->legend->setTextColor(QColor(226, 232, 240));
+    customPlot->legend->setFont(QFont("Segoe UI", 9));
+    customPlot->axisRect()->insetLayout()->setInsetAlignment(0, Qt::AlignTop | Qt::AlignRight);
+    customPlot->replot();
+}
+
+void GraphContainer::addTuningDataPoint(double time, double primaryVal, double secondaryVal,
+    double clemency, double windowSec) {
+    if (!customPlot) return;
+
+    data_value = primaryVal;
+    valueLabel->setText(QString::number(primaryVal, 'f', 2) + " " + m_unit);
+
+    customPlot->graph(0)->addData(time, primaryVal);
+    if (customPlot->graphCount() > 1) {
+        customPlot->graph(1)->addData(time, secondaryVal);
+    }
+    if (customPlot->graphCount() >= 4) {
+        customPlot->graph(2)->addData(time, secondaryVal + clemency);
+        customPlot->graph(3)->addData(time, secondaryVal - clemency);
+    }
+
+    const double cutoff = time - (windowSec + 5.0);
+    for (int i = 0; i < customPlot->graphCount(); ++i) {
+        customPlot->graph(i)->data()->removeBefore(cutoff);
+    }
+
+    customPlot->xAxis->setRange(time, windowSec, Qt::AlignRight);
+    customPlot->yAxis->rescale(true);
+    customPlot->yAxis->scaleRange(1.15, customPlot->yAxis->range().center());
+    customPlot->replot(QCustomPlot::rpQueuedReplot);
+}
+
+void GraphContainer::clearData() {
+    if (!customPlot) return;
+    for (int i = 0; i < customPlot->graphCount(); ++i) {
+        customPlot->graph(i)->data()->clear();
+    }
+    if (valueLabel) valueLabel->setText("0.00 " + m_unit);
+    customPlot->replot();
+}
+
+void GraphContainer::setUnit(const QString& unit) {
+    m_unit = unit;
+    if (valueLabel) valueLabel->setText(QString::number(data_value, 'f', 2) + " " + m_unit);
+}

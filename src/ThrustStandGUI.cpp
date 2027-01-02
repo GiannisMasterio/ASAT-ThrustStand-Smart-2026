@@ -531,9 +531,12 @@ void ThrustStandGUI::updateControllerIndicator() {
 
     Controller* current_controller = (backend_handler->experiment_running && backend_handler->experiment_controller)
         ? backend_handler->experiment_controller : backend_handler->selected_controller;
-       
+
     QString name = backend_handler->registered_controllers.key(current_controller, selected_controller_name);
     QString text = "●  " + name.toUpper();
+    if (!backend_handler->active_preset_name.isEmpty()) {
+        text += "  ·  " + backend_handler->active_preset_name;
+    }
 
     if (controllerIndicator->text() != text) {
         controllerIndicator->setText(text);
@@ -1325,43 +1328,278 @@ void ThrustStandGUI::calibrate_parameters_window() {
 }
 
 void ThrustStandGUI::tune_controller_window() {
-    QWidget* tune_controller_window = new QWidget(nullptr, Qt::Window);
-    tune_controller_window->setObjectName("ModernDialog");
-    tune_controller_window->setWindowTitle("Controller Tuning");
-    tune_controller_window->setAttribute(Qt::WA_DeleteOnClose);
-    tune_controller_window->setWindowIcon(QIcon(ICONPATH));
-    tune_controller_window->setAttribute(Qt::WA_StyledBackground, true);
-    tune_controller_window->setStyleSheet(DIALOG_STYLE);
-    tune_controller_window->setMinimumSize(760, 520);
-    tune_controller_window->setWindowModality(Qt::ApplicationModal);
+    if (tuning_window) {
+        tuning_window->raise();
+        tuning_window->activateWindow();
+        return;
+    }
 
-    QVBoxLayout* mainLayout = new QVBoxLayout(tune_controller_window);
-    mainLayout->setContentsMargins(32, 28, 32, 28);
-    mainLayout->setSpacing(18);
+    QWidget* win = new QWidget(nullptr, Qt::Window);
+    tuning_window = win;
+    win->setObjectName("ModernDialog");
+    win->setWindowTitle("Controller Tuning Studio");
+    win->setAttribute(Qt::WA_DeleteOnClose);
+    win->setWindowIcon(QIcon(ICONPATH));
+    win->setAttribute(Qt::WA_StyledBackground, true);
+    win->setStyleSheet(DIALOG_STYLE);
+    win->setMinimumSize(1280, 760);
+    // Non-modal ώστε να δουλεύει παράλληλα με το main GUI / experiments
+    win->setWindowModality(Qt::NonModal);
 
-    QLabel* tuneHeader = new QLabel("SELECT & TUNE CONTROLLER");
+    auto makeSectionLabel = [win](const QString& text) {
+        QLabel* l = new QLabel(text, win);
+        l->setObjectName("SectionLabel");
+        QFont f("Segoe UI", 9, QFont::DemiBold);
+        f.setLetterSpacing(QFont::AbsoluteSpacing, 1.5);
+        l->setFont(f);
+        return l;
+        };
+
+    auto makeDivider = [win]() {
+        QFrame* line = new QFrame(win);
+        line->setFixedHeight(1);
+        line->setStyleSheet("background-color: rgba(255,255,255,40); border: none;");
+        return line;
+        };
+
+    QHBoxLayout* rootLayout = new QHBoxLayout(win);
+    rootLayout->setContentsMargins(24, 20, 24, 20);
+    rootLayout->setSpacing(22);
+
+    // =========================================================================
+    // ΑΡΙΣΤΕΡΗ ΣΤΗΛΗ: Presets + Controller + Sliders + Live Step Test
+    // =========================================================================
+    QWidget* leftPanel = new QWidget(win);
+    leftPanel->setFixedWidth(450);
+    QVBoxLayout* leftLayout = new QVBoxLayout(leftPanel);
+    leftLayout->setContentsMargins(0, 0, 0, 0);
+    leftLayout->setSpacing(10);
+
+    QLabel* tuneHeader = new QLabel("CONTROLLER TUNING STUDIO", win);
     tuneHeader->setObjectName("DialogHeader");
-    QFont hf("Segoe UI", 15, QFont::DemiBold);
-    hf.setLetterSpacing(QFont::AbsoluteSpacing, 3);
+    QFont hf("Segoe UI", 14, QFont::DemiBold);
+    hf.setLetterSpacing(QFont::AbsoluteSpacing, 2.5);
     tuneHeader->setFont(hf);
     tuneHeader->setAlignment(Qt::AlignCenter);
-    mainLayout->addWidget(tuneHeader);
+    leftLayout->addWidget(tuneHeader);
 
-    QComboBox* selectControllerBox = new QComboBox(tune_controller_window);
-    selectControllerBox->setMinimumHeight(40);
-    for (const QString& controller_name : backend_handler->registered_controllers.keys()) {
-        selectControllerBox->addItem(controller_name);
+    // --- 1. GAIN PRESETS ---
+    leftLayout->addWidget(makeSectionLabel("GAIN PRESETS"));
+
+    QHBoxLayout* presetRow = new QHBoxLayout();
+    QComboBox* presetCombo = new QComboBox(win);
+    presetCombo->setMinimumHeight(36);
+    QPushButton* btnLoadPreset = new QPushButton("Load", win);
+    QPushButton* btnDelPreset = new QPushButton("Del", win);
+    btnLoadPreset->setFixedSize(62, 36);
+    btnDelPreset->setFixedSize(50, 36);
+    btnLoadPreset->setCursor(Qt::PointingHandCursor);
+    btnDelPreset->setCursor(Qt::PointingHandCursor);
+    presetRow->addWidget(presetCombo, 1);
+    presetRow->addWidget(btnLoadPreset);
+    presetRow->addWidget(btnDelPreset);
+    leftLayout->addLayout(presetRow);
+
+    QHBoxLayout* presetSaveRow = new QHBoxLayout();
+    QLineEdit* presetNameEdit = new QLineEdit(win);
+    presetNameEdit->setPlaceholderText("Preset name (e.g. RPM_5in / Current_15A)...");
+    presetNameEdit->setMinimumHeight(36);
+    QPushButton* btnSavePreset = new QPushButton("Save", win);
+    btnSavePreset->setFixedSize(80, 36);
+    btnSavePreset->setCursor(Qt::PointingHandCursor);
+    presetSaveRow->addWidget(presetNameEdit, 1);
+    presetSaveRow->addWidget(btnSavePreset);
+    leftLayout->addLayout(presetSaveRow);
+
+    leftLayout->addSpacing(4);
+    leftLayout->addWidget(makeDivider());
+
+    // --- 2. CONTROLLER & MEASUREMENT TARGET ---
+    QHBoxLayout* modeHeaders = new QHBoxLayout();
+    modeHeaders->addWidget(makeSectionLabel("CONTROLLER"), 3);
+    modeHeaders->addWidget(makeSectionLabel("TARGET MEASUREMENT"), 2);
+    leftLayout->addLayout(modeHeaders);
+
+    QHBoxLayout* modeRow = new QHBoxLayout();
+    QComboBox* selectControllerBox = new QComboBox(win);
+    selectControllerBox->setMinimumHeight(38);
+    for (const QString& name : backend_handler->registered_controllers.keys()) {
+        selectControllerBox->addItem(name);
     }
-    mainLayout->addWidget(selectControllerBox);
 
-    QFrame* dynamicFieldsFrame = new QFrame(tune_controller_window);
+    QComboBox* measurementBox = new QComboBox(win);
+    measurementBox->setMinimumHeight(38);
+    measurementBox->addItems({ "RPM", "Current" });
+    measurementBox->setCurrentText(backend_handler->tuning_target_mode);
+
+    modeRow->addWidget(selectControllerBox, 3);
+    modeRow->addWidget(measurementBox, 2);
+    leftLayout->addLayout(modeRow);
+
+    // --- 3. DYNAMIC PARAMETERS ---
+    QFrame* dynamicFieldsFrame = new QFrame(win);
     QVBoxLayout* dynamicLayout = new QVBoxLayout(dynamicFieldsFrame);
-    dynamicLayout->setContentsMargins(0, 0, 0, 0);
-    mainLayout->addWidget(dynamicFieldsFrame);
+    dynamicLayout->setContentsMargins(0, 6, 0, 6);
+    leftLayout->addWidget(dynamicFieldsFrame);
 
-    QSharedPointer<QMap<QString, QLineEdit*>> dynamic_input_fields(new QMap<QString, QLineEdit*>());
+    auto dynamic_input_fields = QSharedPointer<QMap<QString, QLineEdit*>>::create();
 
-    auto populateFields = [=](const QString& controller_name) {
+    QCheckBox* chkLiveApply = new QCheckBox("Live Apply while dragging sliders", win);
+    chkLiveApply->setCursor(Qt::PointingHandCursor);
+    chkLiveApply->setChecked(false);
+    leftLayout->addWidget(chkLiveApply);
+
+    leftLayout->addSpacing(4);
+    leftLayout->addWidget(makeDivider());
+
+    // --- 4. LIVE STEP TESTBENCH ---
+    leftLayout->addWidget(makeSectionLabel("LIVE STEP RESPONSE TEST"));
+
+    QHBoxLayout* stepRow = new QHBoxLayout();
+    QLineEdit* editStepSetpoint = new QLineEdit("2000", win);
+    editStepSetpoint->setMinimumHeight(36);
+    auto* stepValidator = new QDoubleValidator(0.0, 100000.0, 2, editStepSetpoint);
+    stepValidator->setLocale(QLocale::c());
+    editStepSetpoint->setValidator(stepValidator);
+
+    QPushButton* btnSendStep = new QPushButton("Send Step", win);
+    btnSendStep->setMinimumHeight(36);
+    btnSendStep->setCursor(Qt::PointingHandCursor);
+
+    QPushButton* btnStopTest = new QPushButton("STOP", win);
+    btnStopTest->setFixedSize(72, 36);
+    btnStopTest->setCursor(Qt::PointingHandCursor);
+    btnStopTest->setStyleSheet(
+        "QPushButton { background-color: rgba(239,68,68,60); color: #fca5a5;"
+        "  border: 1px solid #ef4444; border-radius: 10px; font-weight: 700; }"
+        "QPushButton:hover { background-color: rgba(239,68,68,120); color: white; }");
+
+    stepRow->addWidget(editStepSetpoint, 2);
+    stepRow->addWidget(btnSendStep, 2);
+    stepRow->addWidget(btnStopTest, 1);
+    leftLayout->addLayout(stepRow);
+
+    QLabel* stepHint = new QLabel("Sends a live setpoint in AUTO mode (respects Current Limit).", win);
+    stepHint->setObjectName("HintLabel");
+    leftLayout->addWidget(stepHint);
+
+    leftLayout->addStretch();
+
+    // --- APPLY BUTTON ---
+    QPushButton* btnConfirm = new QPushButton("Apply & Activate Controller", win);
+    btnConfirm->setObjectName("PrimaryButton");
+    btnConfirm->setFixedHeight(46);
+    btnConfirm->setCursor(Qt::PointingHandCursor);
+    leftLayout->addWidget(btnConfirm);
+
+    rootLayout->addWidget(leftPanel);
+
+    // ΔΕΞΙΑ ΣΤΗΛΗ: Metrics Strip + 2 Live GraphContainers
+    QWidget* rightPanel = new QWidget(win);
+    QVBoxLayout* rightLayout = new QVBoxLayout(rightPanel);
+    rightLayout->setContentsMargins(0, 0, 0, 0);
+    rightLayout->setSpacing(14);
+
+    // Metrics strip
+    QFrame* metricsBar = new QFrame(win);
+    metricsBar->setStyleSheet(
+        "QFrame { background: rgba(255,255,255,10); border: 1px solid rgba(255,255,255,30); border-radius: 12px; }"
+        "QLabel { border: none; background: transparent; font-family: Consolas, monospace; font-size: 13px; font-weight: 700; }");
+    QHBoxLayout* metricsLayout = new QHBoxLayout(metricsBar);
+    metricsLayout->setContentsMargins(14, 8, 14, 8);
+
+    QLabel* lblErr = new QLabel("ERR: 0.00", metricsBar);
+    QLabel* lblPeak = new QLabel("PEAK: 0.00", metricsBar);
+    QLabel* lblOvershoot = new QLabel("OS: 0.0%", metricsBar);
+    lblErr->setStyleSheet("color: #f87171;");
+    lblPeak->setStyleSheet("color: #38bdf8;");
+    lblOvershoot->setStyleSheet("color: #fbbf24;");
+
+    QPushButton* btnClearPlots = new QPushButton("Clear Plots", metricsBar);
+    btnClearPlots->setFixedHeight(30);
+    btnClearPlots->setCursor(Qt::PointingHandCursor);
+
+    metricsLayout->addWidget(lblErr);
+    metricsLayout->addSpacing(18);
+    metricsLayout->addWidget(lblPeak);
+    metricsLayout->addSpacing(18);
+    metricsLayout->addWidget(lblOvershoot);
+    metricsLayout->addStretch();
+    metricsLayout->addWidget(btnClearPlots);
+    rightLayout->addWidget(metricsBar);
+
+    // Graph 1: Tracking (Actual vs Setpoint + Clemency Band)
+    QString initialUnit = (measurementBox->currentText() == "Current") ? "A" : "rpm";
+    GraphContainer* trackingGraph = new GraphContainer("Tracking: " + measurementBox->currentText(), initialUnit, win);
+    trackingGraph->configureTuningPlot("Measured", "Setpoint", QColor("#fbbf24"), true);
+    rightLayout->addWidget(trackingGraph, 3);
+
+    // Graph 2: Control Effort (Throttle % vs Error)
+    GraphContainer* effortGraph = new GraphContainer("Control Effort & Error", "%", win);
+    effortGraph->configureTuningPlot("Throttle (%)", "Error", QColor("#f87171"), false);
+    rightLayout->addWidget(effortGraph, 2);
+
+    rootLayout->addWidget(rightPanel, 1);
+
+    // =========================================================================
+    // STATE ΓΙΑ METRICS & TIMING
+    // =========================================================================
+    auto elapsedTimer = QSharedPointer<QElapsedTimer>::create();
+    elapsedTimer->start();
+    auto stepPeak = QSharedPointer<double>::create(0.0);
+    auto lastSetpoint = QSharedPointer<double>::create(0.0);
+
+    // =========================================================================
+    // HELPER LAMBDAS
+    // =========================================================================
+    auto refreshPresetCombo = [=](const QString& selectKey = "") {
+        presetCombo->clear();
+        for (const auto& p : backend_handler->controller_presets) {
+            QString tag = QString("[%1 | %2] %3")
+                .arg(p.measurement_type, p.controller_type.split(" ").first(), p.name);
+            presetCombo->addItem(tag, p.name);
+        }
+        if (!selectKey.isEmpty()) {
+            int idx = presetCombo->findData(selectKey);
+            if (idx >= 0) presetCombo->setCurrentIndex(idx);
+        }
+        };
+
+    auto applyCurrentParams = [=](bool markDirtyAndSound) {
+        QString selectedName = selectControllerBox->currentText();
+        Controller* ctrler = backend_handler->registered_controllers.value(selectedName, nullptr);
+        if (!ctrler) return;
+
+        QVector<QPair<QString, double>> updated_params;
+        auto& c = backend_handler->ctrl_cfg;
+
+        for (auto it = dynamic_input_fields->constBegin(); it != dynamic_input_fields->constEnd(); ++it) {
+            QString key = it.key();
+            double new_val = it.value()->text().replace(",", ".").toDouble();
+            updated_params.push_back(qMakePair(key, new_val));
+
+            if (key == "Throttle Increase Step")          c.throttle_step = static_cast<int>(qRound(new_val));
+            else if (key == "Kp Value")                   c.Kp = new_val;
+            else if (key == "Ki Value")                   c.Ki = new_val;
+            else if (key == "Kd Value")                   c.Kd = new_val;
+            else if (key == "b0 (System Gain)")           c.b0 = new_val;
+            else if (key == "Wc (Controller Bandwidth)")  c.wc = new_val;
+            else if (key == "Wo (Observer Bandwidth)")    c.wo = new_val;
+        }
+
+        ctrler->set_new_parameters(updated_params);
+        backend_handler->setSelectedController(selectedName);
+        selected_controller_name = selectedName;
+        updateControllerIndicator();
+
+        if (markDirtyAndSound) {
+            backend_handler->unsaved_settings_changes = true;
+            updateBottomToolbar();
+            backend_handler->playAudio(backend_handler->audio_click_sfx_volume, "MainClick");
+        }
+        };
+
+    auto populateFields = [=](const QString& controller_name, const QMap<QString, double>& overrideParams = {}) {
         QLayoutItem* item;
         while ((item = dynamicLayout->takeAt(0)) != nullptr) {
             if (item->widget()) delete item->widget();
@@ -1373,60 +1611,206 @@ void ThrustStandGUI::tune_controller_window() {
         if (!ctrl) return;
 
         QFormLayout* formLayout = new QFormLayout();
-        formLayout->setHorizontalSpacing(24);
-        formLayout->setVerticalSpacing(18);
+        formLayout->setHorizontalSpacing(14);
+        formLayout->setVerticalSpacing(14);
         formLayout->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-        formLayout->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
 
-        QVector<QPair<QString, double>> params = ctrl->return_parameter_list();
-
-        for (const auto& param : params) {
+        for (const auto& param : ctrl->return_parameter_list()) {
             QString param_name = param.first;
-            double param_value = param.second;
+            double param_value = overrideParams.contains(param_name) ? overrideParams.value(param_name) : param.second;
 
-            double max_bound = (std::abs(param_value) > 0.001) ? std::abs(param_value) * 3.0 : 1.0;
+            auto max_bound = QSharedPointer<double>::create(
+                (std::abs(param_value) > 0.001) ? std::abs(param_value) * 3.0 : 1.0
+            );
 
             QHBoxLayout* rowLayout = new QHBoxLayout();
             QSlider* slider = new QSlider(Qt::Horizontal);
             slider->setRange(0, 1000);
-            slider->setMinimumWidth(260);
-            slider->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-            slider->setValue(qRound((param_value / max_bound) * 1000.0));
+            slider->setValue(qBound(0, qRound((param_value / (*max_bound)) * 1000.0), 1000));
 
             QLineEdit* editField = new QLineEdit(QString::number(param_value, 'f', 4));
-            auto* validator = new QDoubleValidator(-10000.0, 10000.0, 4, editField);
+            auto* validator = new QDoubleValidator(-100000.0, 100000.0, 4, editField);
             validator->setNotation(QDoubleValidator::StandardNotation);
             validator->setLocale(QLocale::c());
             editField->setValidator(validator);
-            editField->setFixedWidth(110);
+            editField->setFixedWidth(92);
 
-            connect(slider, &QSlider::valueChanged, [editField, max_bound](int val) {
-                double real_val = (val / 1000.0) * max_bound;
+            connect(slider, &QSlider::valueChanged, win, [=](int val) {
+                double real_val = (val / 1000.0) * (*max_bound);
+                editField->blockSignals(true);
                 editField->setText(QString::number(real_val, 'f', 4));
+                editField->blockSignals(false);
+                if (chkLiveApply->isChecked()) applyCurrentParams(false);
                 });
 
-            connect(editField, &QLineEdit::textChanged, [slider, max_bound](const QString& text) {
-                double val = text.toDouble();
-                int slider_val = qRound((val / max_bound) * 1000.0);
+            connect(editField, &QLineEdit::editingFinished, win, [=]() {
+                double val = editField->text().replace(",", ".").toDouble();
+                if (std::abs(val) > *max_bound) *max_bound = std::abs(val) * 2.0;
                 slider->blockSignals(true);
-                slider->setValue(slider_val);
+                slider->setValue(qBound(0, qRound((val / (*max_bound)) * 1000.0), 1000));
                 slider->blockSignals(false);
+                if (chkLiveApply->isChecked()) applyCurrentParams(false);
                 });
 
-            rowLayout->addWidget(slider);
+            rowLayout->addWidget(slider, 1);
             rowLayout->addWidget(editField);
-
             formLayout->addRow(param_name + ":", rowLayout);
             dynamic_input_fields->insert(param_name, editField);
         }
 
         QWidget* formContainer = new QWidget();
         formContainer->setLayout(formLayout);
-        formContainer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
         dynamicLayout->addWidget(formContainer);
         };
 
-    connect(selectControllerBox, &QComboBox::currentTextChanged, tune_controller_window, populateFields);
+    // CONNECTIONS
+    connect(selectControllerBox, &QComboBox::currentTextChanged, win, [=](const QString& name) {
+        populateFields(name);
+        });
+
+    connect(measurementBox, &QComboBox::currentTextChanged, win, [=](const QString& mode) {
+        bool isCurrent = (mode == "Current");
+        backend_handler->tuning_target_mode = mode;
+        trackingGraph->setUnit(isCurrent ? "A" : "rpm");
+        trackingGraph->setTitle("Tracking: " + mode);
+        trackingGraph->clearData();
+        effortGraph->clearData();
+        editStepSetpoint->setText(isCurrent ? "5.0" : "2000");
+        *stepPeak = 0.0;
+        });
+
+    // Save Preset
+    connect(btnSavePreset, &QPushButton::clicked, win, [=]() {
+        QString name = presetNameEdit->text().trimmed();
+        if (name.isEmpty()) name = presetCombo->currentData().toString();
+        if (name.isEmpty()) return;
+
+        ControllerPreset p;
+        p.name = name;
+        p.controller_type = selectControllerBox->currentText();
+        p.measurement_type = measurementBox->currentText();
+        for (auto it = dynamic_input_fields->constBegin(); it != dynamic_input_fields->constEnd(); ++it) {
+            p.params.insert(it.key(), it.value()->text().replace(",", ".").toDouble());
+        }
+
+        backend_handler->controller_presets.insert(p.name, p);
+        backend_handler->active_preset_name = p.name;
+        backend_handler->savePresetsToFile();
+        refreshPresetCombo(p.name);
+        presetNameEdit->clear();
+        updateControllerIndicator();
+        backend_handler->playAudio(backend_handler->audio_click_sfx_volume, "MainClick");
+        });
+
+    // Load Preset
+    connect(btnLoadPreset, &QPushButton::clicked, win, [=]() {
+        QString key = presetCombo->currentData().toString();
+        if (!backend_handler->controller_presets.contains(key)) return;
+
+        const ControllerPreset& p = backend_handler->controller_presets.value(key);
+        selectControllerBox->blockSignals(true);
+        selectControllerBox->setCurrentText(p.controller_type);
+        selectControllerBox->blockSignals(false);
+
+        measurementBox->setCurrentText(p.measurement_type);
+        populateFields(p.controller_type, p.params);
+        presetNameEdit->setText(p.name);
+        backend_handler->active_preset_name = p.name;
+
+        applyCurrentParams(true);
+        });
+
+    // Delete Preset
+    connect(btnDelPreset, &QPushButton::clicked, win, [=]() {
+        QString key = presetCombo->currentData().toString();
+        if (backend_handler->controller_presets.remove(key) > 0) {
+            if (backend_handler->active_preset_name == key) backend_handler->active_preset_name.clear();
+            backend_handler->savePresetsToFile();
+            refreshPresetCombo();
+            updateControllerIndicator();
+        }
+        });
+
+    // Live Step Test
+    connect(btnSendStep, &QPushButton::clicked, win, [=]() {
+        if (backend_handler->experiment_running) {
+            QMessageBox::information(win, "Experiment Active", "Stop the running experiment before sending manual steps.");
+            return;
+        }
+        applyCurrentParams(false);
+        double sp = editStepSetpoint->text().replace(",", ".").toDouble();
+        *stepPeak = 0.0;
+        *lastSetpoint = sp;
+        backend_handler->startLiveTuning(measurementBox->currentText(), sp);
+        backend_handler->playAudio(backend_handler->audio_click_sfx_volume, "MainClick");
+        });
+
+    connect(btnStopTest, &QPushButton::clicked, win, [=]() {
+        backend_handler->executeEmergencyStop();
+        backend_handler->playAudio(backend_handler->audio_click_sfx_volume, "MainClick");
+        });
+
+    connect(btnClearPlots, &QPushButton::clicked, win, [=]() {
+        trackingGraph->clearData();
+        effortGraph->clearData();
+        *stepPeak = 0.0;
+        lblPeak->setText("PEAK: 0.00");
+        lblOvershoot->setText("OS: 0.0%");
+        });
+
+    connect(btnConfirm, &QPushButton::clicked, win, [=]() {
+        applyCurrentParams(true);
+        });
+
+    // LIVE PLOT TIMER (100 ms, ίδιο pattern με calibrate_parameters_window)
+    QTimer* plotTimer = new QTimer(win);
+    connect(plotTimer, &QTimer::timeout, win, [=]() {
+        if (!backend_handler->process_begin) return;
+
+        const auto& tel = backend_handler->tel;
+        const auto& cfg = backend_handler->cfg;
+
+        bool isCurrent = backend_handler->experiment_running
+            ? (cfg.experiment_target_mode == "Current")
+            : (measurementBox->currentText() == "Current");
+
+        double measured = isCurrent ? tel.current : tel.rpm;
+        double clemency = isCurrent ? cfg.current_clemency : static_cast<double>(cfg.rpm_clemency);
+
+        double setpoint = 0.0;
+        if (backend_handler->experiment_running && backend_handler->selected_measurement) {
+            setpoint = backend_handler->selected_measurement->setpoint;
+        }
+        else {
+            setpoint = isCurrent ? backend_handler->target_current : backend_handler->getTargetRpm();
+        }
+
+        // Αν άλλαξε το setpoint, μηδενίζουμε το peak για νέο υπολογισμό Overshoot
+        if (std::abs(setpoint - *lastSetpoint) > 1e-3) {
+            *lastSetpoint = setpoint;
+            *stepPeak = measured;
+        }
+        if (measured > *stepPeak) *stepPeak = measured;
+
+        double error = setpoint - measured;
+        double overshootPct = (setpoint > 1e-3 && *stepPeak > setpoint)
+            ? ((*stepPeak - setpoint) / setpoint) * 100.0
+            : 0.0;
+
+        double tSec = elapsedTimer->elapsed() / 1000.0;
+        double throttlePct = backend_handler->getThrottlePercentage(tel.throttle);
+
+        trackingGraph->addTuningDataPoint(tSec, measured, setpoint, clemency, 15.0);
+        effortGraph->addTuningDataPoint(tSec, throttlePct, error, 0.0, 15.0);
+
+        lblErr->setText(QString("ERR: %1").arg(error, 0, 'f', 2));
+        lblPeak->setText(QString("PEAK: %1").arg(*stepPeak, 0, 'f', 2));
+        lblOvershoot->setText(QString("OS: %1%").arg(overshootPct, 0, 'f', 1));
+        });
+    plotTimer->start(100);
+
+    backend_handler->loadPresetsFromFile();
+    refreshPresetCombo(backend_handler->active_preset_name);
 
     QString initialController = selected_controller_name;
     if (!backend_handler->registered_controllers.contains(initialController))
@@ -1437,73 +1821,7 @@ void ThrustStandGUI::tune_controller_window() {
     selectControllerBox->blockSignals(false);
     populateFields(initialController);
 
-    mainLayout->addStretch();
-    QPushButton* btnConfirm = new QPushButton("Apply Tuning");
-    btnConfirm->setObjectName("PrimaryButton");
-    btnConfirm->setFixedHeight(48);
-    btnConfirm->setCursor(Qt::PointingHandCursor);
-    mainLayout->addWidget(btnConfirm);
-
-
-    connect(btnConfirm, &QPushButton::clicked, this, [=]() {
-        QString selectedName = selectControllerBox->currentText();
-        Controller* ctrler = backend_handler->registered_controllers.value(selectedName, nullptr);
-
-        if (ctrler) {
-            // 1. Παίρνουμε τις παλιές παραμέτρους για να δούμε αν άλλαξε κάτι
-            QVector<QPair<QString, double>> old_params = ctrler->return_parameter_list();
-            QMap<QString, double> old_map;
-            for (const auto& p : old_params) {
-                old_map.insert(p.first, p.second);
-            }
-
-            QVector<QPair<QString, double>> updated_params;
-            bool changed = (selected_controller_name != selectedName);
-
-            auto& c = backend_handler->ctrl_cfg;
-            auto& cfg = backend_handler->cfg;
-
-            for (auto it = dynamic_input_fields->constBegin(); it != dynamic_input_fields->constEnd(); ++it) {
-                QString key = it.key();
-                double new_val = it.value()->text().replace(",", ".").toDouble();
-                updated_params.push_back(qMakePair(key, new_val));
-
-                // Έλεγχος αν η τιμή άλλαξε σε σχέση με την προηγούμενη
-                if (std::abs(old_map.value(key, 0.0) - new_val) > 1e-6) {
-                    changed = true;
-                }
-
-                // 2. Συγχρονισμός με τις μεταβλητές που διαβάζει η saveSettings()
-                if (key == "Throttle Increase Step") {
-                    c.throttle_step = static_cast<int>(qRound(new_val));
-                }
-                else if (key == "Kp Value") c.Kp = new_val;
-                else if (key == "Ki Value") c.Ki = new_val;
-                else if (key == "Kd Value") c.Kd = new_val;
-                else if (key == "b0 (System Gain)") c.b0 = new_val;
-                else if (key == "Wc (Controller Bandwidth)") c.wc = new_val;
-                else if (key == "Wo (Observer Bandwidth)") c.wo = new_val;
-            }
-
-            ctrler->set_new_parameters(updated_params);
-            this->backend_handler->setSelectedController(selectedName);
-
-            selected_controller_name = selectedName;
-            updateControllerIndicator();
-
-            // 3. Αν υπήρξε αλλαγή, ενεργοποιούμε το κουμπί Save στο toolbar
-            if (changed) {
-                backend_handler->unsaved_settings_changes = true;
-                this->updateBottomToolbar();
-            }
-
-            backend_handler->playAudio(backend_handler->audio_click_sfx_volume, "MainClick");
-            qDebug() << "Tuned and activated Controller:" << selectedName;
-        }
-        tune_controller_window->close();
-        });
-
-    tune_controller_window->show();
+    win->show();
 }
 
 void ThrustStandGUI::inspect_propeller_logs_window() {
@@ -1530,6 +1848,27 @@ void ThrustStandGUI::changeFunctionMode() {
 }
 
 // FUNCTIONS
+void ThrustStandGUI::applyPresetByName(const QString& presetName) {
+    if (!backend_handler->controller_presets.contains(presetName)) return;
+
+    const auto& p = backend_handler->controller_presets.value(presetName);
+    auto& c = backend_handler->ctrl_cfg;
+
+    if (p.params.contains("Throttle Increase Step"))         c.throttle_step = qRound(p.params["Throttle Increase Step"]);
+    if (p.params.contains("Kp Value"))                       c.Kp = p.params["Kp Value"];
+    if (p.params.contains("Ki Value"))                       c.Ki = p.params["Ki Value"];
+    if (p.params.contains("Kd Value"))                       c.Kd = p.params["Kd Value"];
+    if (p.params.contains("b0 (System Gain)"))               c.b0 = p.params["b0 (System Gain)"];
+    if (p.params.contains("Wc (Controller Bandwidth)"))      c.wc = p.params["Wc (Controller Bandwidth)"];
+    if (p.params.contains("Wo (Observer Bandwidth)"))        c.wo = p.params["Wo (Observer Bandwidth)"];
+
+    backend_handler->active_preset_name = p.name;
+    backend_handler->tuning_target_mode = p.measurement_type;
+    backend_handler->setSelectedController(p.controller_type);
+    selected_controller_name = p.controller_type;
+
+    updateControllers();
+}
 
 void ThrustStandGUI::updateControllers() {
 
